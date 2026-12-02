@@ -208,6 +208,21 @@ local function Ground() -- what's shown at this zoom, and how strongly
       if zn.base then zn.base:SetShown(true); zn.base:SetAlpha(close) end
     elseif zn.base then zn.base:SetShown(false) end
   end
+  -- down in Undercity: zoomed in, the game's own map of the city lies over the ruins above it, so its halls and canals show
+  local down = NS.Layers and NS.Layers.DownMap and NS.Layers.DownMap()
+  local u = lay.under
+  if down and (not u or u.m ~= down) then
+    if u then u.sheet:Hide() end
+    local s = Sheet(plane, lay.land + 1, plane)
+    u = { m = down, sheet = s, none = not Tiles(s, down) }
+    lay.under = u
+    dirty = true
+  end
+  if u then
+    local a = (down == u.m and not u.none) and Ease(z, 4, 8) or 0
+    u.sheet:SetShown(a > 0)
+    u.sheet:SetAlpha(a)
+  end
   if made > 0 then dirty = true end
 end
 
@@ -275,6 +290,26 @@ local function Lines()
     end
     Way(pts, function(p) return (p[3] or 1) <= 1 and NEXT or REST end, 3.2, 2)
   end
+  -- inside a building, cave or mine (on a floor Sunstone follows): zoomed in, the floors at your height, so its tunnels, halls
+  -- and rooms show where the map has nothing
+  local Ly = NS.Layers
+  local fade = inst and Ly and Ly.Outline and Ease(view.z, 3, 6) or 0
+  if fade > 0 and not (Ly.DownMap and Ly.DownMap()) then
+    local strokes, cell = Ly.Outline(5)
+    if strokes and #strokes > 0 and #strokes < 3000 then
+      local u0, v0 = At.Point(px, py, inst)
+      local u1 = At.Point(px + cell, py, inst)
+      if u0 and u1 then
+        local thick = abs(u1 - u0) * W * S * view.z
+        local c = { 0.86, 0.78, 0.60, 0.30 * fade }
+        for _, s in ipairs(strokes) do
+          local a, b = At.Point(s[1], s[2], inst)
+          local a2, b2 = At.Point(s[3], s[4], inst)
+          if a and a2 then Line(a, b, a2, b2, c, thick, 0) end
+        end
+      end
+    end
+  end
   -- the trail to the next stop, around the terrain
   local path = NS.Trail and NS.Trail.Path and NS.Trail.Path()
   if type(path) == "table" and inst then
@@ -317,7 +352,8 @@ local function Pin()
       local text = type(l) == "function" and l() or l
       if type(text) == "string" then GameTooltip:AddLine(text, C.text[1], C.text[2], C.text[3], true) end
     end
-    GameTooltip:AddLine("Click: point the arrow here." .. (d.right and (" Right-click: " .. (d.rightText or "more") .. ".") or ""), C.dim[1], C.dim[2], C.dim[3], true)
+    local right = d.src and NS.MapPins and NS.MapPins.RightText(d.src) or (d.right and (" Right-click: " .. (d.rightText or "more") .. ".") or "")
+    GameTooltip:AddLine("Click: point the arrow here." .. right, C.dim[1], C.dim[2], C.dim[3], true)
     GameTooltip:Show()
   end)
   p:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -325,7 +361,7 @@ local function Pin()
     local d = self.d
     if not d then return end
     if button == "RightButton" then
-      if d.right then NS.Safe("map pin", d.right) end
+      if d.src and NS.MapPins then NS.MapPins.Right(d.src); At.Redraw() elseif d.right then NS.Safe("map pin", d.right) end
       return
     end
     if d.stop then
@@ -349,7 +385,14 @@ local function Put(d, u, v, size, colour, glyph, num, least)
   p.rim:SetVertexColor(colour[1], colour[2], colour[3], 1)
   if glyph then
     p.glyph:SetTexture(glyph)
-    p.glyph:SetVertexColor(colour[1], colour[2], colour[3], 1)
+    if d.icon then -- a game icon (a trainer's profession or class, an herb): its own colours, trimmed of its frame
+      local t = d.coords
+      if t then p.glyph:SetTexCoord(t[1], t[2], t[3], t[4]) else p.glyph:SetTexCoord(0.08, 0.92, 0.08, 0.92) end
+      p.glyph:SetVertexColor(1, 1, 1, 1)
+    else
+      p.glyph:SetTexCoord(0, 1, 0, 1)
+      p.glyph:SetVertexColor(colour[1], colour[2], colour[3], 1)
+    end
     p.glyph:Show()
   else
     p.glyph:Hide()
@@ -369,7 +412,8 @@ local function Pins()
   for _, d in ipairs(List(NS.MapPins and NS.MapPins.items)) do
     local u, v = At.Spot(d.m, d.x / 100, d.y / 100)
     local c = d.color or GOLD
-    Put({ t = d.t, lines = d.lines, m = d.m, x = d.x / 100, y = d.y / 100, right = d.right, rightText = d.rightText }, u, v, (d.size or 16) + 1, c, NS.MEDIA .. "pin_" .. d.glyph .. ".png", nil, 3)
+    Put({ t = d.t, lines = d.lines, m = d.m, x = d.x / 100, y = d.y / 100, src = d, icon = d.icon, coords = d.coords }, u, v, (d.size or 16) + 1, c,
+        d.icon or d.tex or (NS.MEDIA .. "pin_" .. d.glyph .. ".png"), nil, d.least or 3)
   end
   -- quests (not where a stop of the route stands: its number would be under the mark)
   local at = {}
@@ -382,11 +426,14 @@ local function Pins()
     for _, s in ipairs(at) do if u and abs(s[1] - u) < 0.0006 and abs(s[2] - v) < 0.0009 then u = nil end end
     Put({ t = d.t, lines = d.lines, m = d.m, x = d.x, y = d.y }, u, v, min(18, d.size), d.c or YELLOW, NS.MEDIA .. "pin_" .. d.glyph .. ".png", nil, 6)
   end
-  -- your stars
+  -- your stars (right-click takes one away)
   for _, k in ipairs(List(NS.cdb.markers)) do
     if Num(k.mapID) and Num(k.x) and Num(k.y) then
       local u, v = At.Spot(k.mapID, k.x, k.y)
-      Put({ t = k.title, lines = { k.note }, m = k.mapID, x = k.x, y = k.y }, u, v, 17, STAR, NS.MEDIA .. "star.png", nil, 0)
+      Put({ t = k.title, lines = { k.note }, m = k.mapID, x = k.x, y = k.y, rightText = "remove this star", right = function()
+            if NS.Markers and NS.Markers.Remove then NS.Markers.Remove(k) end
+            At.Redraw()
+          end }, u, v, 17, STAR, NS.MEDIA .. "star.png", nil, 0)
     end
   end
   -- the route's stops, the next one last (on top)
@@ -705,6 +752,39 @@ function At.FitTo(m, x, y)
   if hbd then pu, pv = At.Point(hbd:GetPlayerWorldPosition()) end
   if not pu then At.Glide(u, v, 30, 0.9) return true end
   At.Glide((u + pu) / 2, (v + pv) / 2, max(1, min(40, 0.72 / max(abs(u - pu), abs(v - pv), 0.012))), 0.9)
+  return true
+end
+-- The Map button on a row: opens the map with you and the place both in view (the place ringed: MapPins.Look)
+function At.Look(m, x, y)
+  local u = At.Spot(m, x, y)
+  if not u or not WorldMapFrame then return false end
+  if not WorldMapFrame:IsShown() then
+    if InCombatLockdown and InCombatLockdown() then
+      NS.Print("the game doesn't let addons open the map in combat: press M, then try again.")
+      return false
+    end
+    if ToggleWorldMap then pcall(ToggleWorldMap) end
+  end
+  return At.FitTo(m, x, y)
+end
+-- Opens the map fitted to a set of spots ({ m, x, y (0-100) }): every spot of an herb on your continent, say
+function At.FitSpots(list)
+  if not WorldMapFrame or #list == 0 then return false end
+  if not WorldMapFrame:IsShown() then
+    if InCombatLockdown and InCombatLockdown() then
+      NS.Print("the game doesn't let addons open the map in combat: press M, then try again.")
+      return false
+    end
+    if ToggleWorldMap then pcall(ToggleWorldMap) end
+  end
+  if not WorldMapFrame:IsShown() or not At.Show(WorldMapFrame.GetMapID and WorldMapFrame:GetMapID() or list[1].m) and not At.Show(list[1].m) then return false end
+  local l, t, r, b
+  for _, s in ipairs(list) do
+    local u, v = At.Spot(s.m, s.x / 100, s.y / 100)
+    if u then l, r, t, b = min(l or u, u), max(r or u, u), min(t or v, v), max(b or v, v) end
+  end
+  if not l then return false end
+  At.Glide((l + r) / 2, (t + b) / 2, max(1, min(45, 0.8 / max(r - l, (b - t) * H / W, 0.012))), 0.9)
   return true
 end
 -- Opens the map on a place and zooms into it (the route's stops, from Sunstone's window)

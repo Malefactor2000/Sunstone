@@ -238,10 +238,12 @@ function C.Faction(e)
   end
 end
 
-local GROUPS = { "Sold by vendors", "Drops", "Quests", "Made with a profession", "Holidays, promotions and the store", "Nobody has recorded where it comes from yet" }
+local GROUPS = { "Sold by vendors", "Drops", "Quests", "Made with a profession", "Holidays, promotions and the store", "Something you do in the world",
+                 "Nobody has recorded where it comes from yet" }
 local function Group(e)
+  if e.w then return 6 end -- (like singing to the gustjumpers on Zephras Isle)
+  if e.v then return 1 end -- (a vendor's, even with a line of its own: the Prairie Wolf Pup's roaming seller)
   if e.short then return 3 end
-  if e.v then return 1 end
   if (e.d or List(Src().rate)[e.id]) and not (e.note and e.q) then return 2 end
   if e.q then return 3 end
   if e.craft then return 4 end
@@ -249,7 +251,7 @@ local function Group(e)
   if List(Src().chest)[e.id] or List(Src().inside)[e.id] then return 2 end
   local s = NS.Community and NS.Community.Sources(e.id)[1]
   if s then return s.kind == 5 and 1 or s.kind == 6 and 3 or 2 end
-  return 6
+  return 7
 end
 local function Short(e)
   if e.short then return e.short end
@@ -297,6 +299,11 @@ function C.Page(e, mount)
   rows[#rows + 1] = { h = "How to get it" }
   local n0 = #rows
   if e.note then rows[#rows + 1] = { t = e.note, still = true } end
+  -- the spots the note names (Map shows it with you, Go points the arrow): { map, x, y (0-100), what }
+  for _, a in ipairs(List(e.at)) do
+    local p = E.Point(a[1], a[2] / 100, a[3] / 100)
+    if p then rows[#rows + 1] = E.At({ t = a[4] or "Here", d = string.format("%.1f, %.1f", a[2], a[3]) }, p) end
+  end
   for _, id in ipairs(e.v or {}) do
     local p = E.Nearest(E.Points("Npc", id))
     local s = Side(id)
@@ -374,6 +381,11 @@ function C.About(mount)
     { t = "Search box above", d = "Type part of a name, a zone, a vendor or \"new\" (new in Forever). All / Missing / Got narrows the list.", still = true },
     { t = "Green ring: you have it", d = "From the game's own list when it has one, from your bags, or marked by you (Got it on its page).", still = true },
   }
+  local found = List(mount and Src().mountsFound or Src().petsFound)
+  if #found > 0 then
+    rows[#rows + 1] = { h = "Found by players, not in the list yet" }
+    for _, e in ipairs(found) do rows[#rows + 1] = { t = e[1], d = e[2], still = true } end
+  end
   local list = List(mount and Src().mountsUnknown or Src().petsUnknown)
   if #list > 0 then
     rows[#rows + 1] = { h = "Seen in Forever's data, source unknown" }

@@ -169,14 +169,31 @@ function L.GoldMode()
   return L.GOLD[1]
 end
 
+-- Pix Xizzix's weekly in Booty Bay (In Demand): what players and guides report, until your own log says more
+local PIX, PIX_QUESTS = 227853, { 96076, 96088 } -- In Demand - Ancient Elven Curiosities, - Titan Relics
+function L.WeeklyRow()
+  local q
+  for _, id in ipairs(PIX_QUESTS) do q = q or E.Log()[id] end
+  local d = "Booty Bay. In Demand: bring Pix Xizzix one item from each of three dungeon bosses. The quest changes from week to "
+         .. "week: Ancient Elven Curiosities (Dire Maul) and Titan Relics are known so far. Pays an Undermine Satchel: things to "
+         .. "sell to a vendor and crafting materials. Level 60, Horde and Alliance; the quest leaves your log at the weekly reset."
+  if q then d = d .. "\n" .. (q.complete and "In your log, ready to hand in." or "In your log.") end
+  return E.At({ t = "Pix Xizzix's weekly: up to about 100 gold", d = d, tex = "Interface\\Icons\\INV_Misc_Bag_10", key = "weeklypix" },
+              E.Nearest(E.Points("Npc", PIX)))
+end
+
 function L.GoldRows()
   if L.GoldMode()[1] == "bags" and NS.Sell then return NS.Sell.Rows() end
   local rows = {}
+  -- the weekly: first thing at level 60, at the bottom before that
+  local level60 = (UnitLevel("player") or 1) >= 60
+  if level60 then rows[#rows + 1] = { h = "Every week" }; rows[#rows + 1] = L.WeeklyRow() end
+  local first = #rows
   -- 0. what to farm: drop rates, what things sell for, and how easy the creatures are for you (Farm.lua)
   if E.Lib() then
     local c = E.cache.farm
     if not Fresh(c) and not E.Busy("farm spots") and not E.Busy("drop rates") then NS.Farm.Find(Redraw) end
-    if not c then rows[1] = { t = "Working out what to farm...", d = "A few seconds the first time.", dim = true, key = "status", still = true } end
+    if not c then rows[#rows + 1] = { t = "Working out what to farm...", d = "A few seconds the first time.", dim = true, key = "status", still = true } end
     NS.Farm.Rows(rows, c)
   end
   -- 1. vendor flips from the last auction scan
@@ -261,9 +278,15 @@ function L.GoldRows()
     rows[#rows + 1] = { h = "How your play has paid (recorded)" }
     for _, t in ipairs(cmp) do rows[#rows + 1] = { t = t } end
   end
-  if #rows == 0 then
-    rows[1] = { t = "Nothing to go on yet", d = "This fills in from what creatures near you drop, a scan at the Auction House, and quests in your log that pay money." }
-    rows[2] = { t = "Until then: sell grays and whites you can't use at any vendor", d = "And keep cloth and leather: they sell well at the Auction House." }
+  if #rows == first then
+    rows[#rows + 1] = { t = "Nothing to go on yet", d = "This fills in from what creatures near you drop, a scan at the Auction House, and quests in your log that pay money." }
+    rows[#rows + 1] = { t = "Until then: sell grays and whites you can't use at any vendor", d = "And keep cloth and leather: they sell well at the Auction House." }
+  end
+  if not level60 then
+    rows[#rows + 1] = { h = "Every week, at level 60" }
+    local w = L.WeeklyRow()
+    w.dim = true
+    rows[#rows + 1] = w
   end
   return rows
 end

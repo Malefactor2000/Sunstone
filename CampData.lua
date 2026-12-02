@@ -62,6 +62,16 @@ tips = {
 [79974]="The figurine is on a ledge on the face of Stonewrought Dam: from the top, jump down by the waterfall onto it. Dam guards around level 30 stand near, hostile if you're Horde.",
 [79975]="From the Hillsbrad side follow Thoradin's Wall to a gap with a broken small cart. Two jumps have to be just right: from the cart up onto the wall, then up the wall to the walkway where the bag is. It can take a few tries.",
 [79976]="Click the rolled-up satchel next to the bag.",
+[96260]="The silk is on the Gloomrise spiders (levels 27-29) north of Skywatcher Plateau, about 34, 12. Worth it for the reward: you choose a Spidersilk Sack or a Spidersilk Pouch, and players report one of them is a 10-slot reagent bag (the window shows which). A Crystal Thread Cloak comes with it.",
+[93197]="Innkeeper Vizzie is in Everlook, Winterspring, about 61.4, 38.8. Vizzie's next quest, killing yetis, pays an 18-slot bag and a trinket that makes you run and swim faster.",
+-- the Red Bag chain (16-slot bag; Season of Discovery's warrior Shockwave quests, open to every class on Forever), from Wowhead's guide
+[84135]="Click the Half-Buried Mech on the south coast of Tanaris, about 59.2, 91.5, twice: once to take the quest, once to finish it. You get a Guided Buoyancy Accelerant.",
+[84137]="Look out to sea for a lighthouse, drink the Guided Buoyancy Accelerant and swim toward it. Where the fatigue zone starts a small island comes into view: swim straight at it. Sebastian Jurgens is there.",
+[84138]="Nami is in Everlook, Winterspring, about 61.2, 37.0.",
+[84146]="In the Burning Steppes, walk up the mountain at about 59, 29 to the remote camp to the north, about 53.0, 24.8: the Red Bag is there.",
+[84211]="Blackrock Bootleggers and Sulfuron Smugglers (level 59) carry the Vertically Composited Patch Hampler and the Brass-fitted Flam-Tamp Flange. Some parts also lie on the ground.",
+[84212]="Back to Sebastian Jurgens on the island off Tanaris.",
+[84213]="Follow Sebastian down to the teleporter (it puts you in Westfall or Tirisfal Glades), talk to him again and press the button: Harvest Golem V000-A is an elite with over 200,000 health. Bring a healer and a damage dealer or two. Interrupt its casts, then kite it until its armor stacks fall off, then save your defensive cooldowns for the last part. Loot the Mech Arm on the ground for the rewards.",
 },
 -- the only camp decoration guides know: steps { text, about, map, x, y }
 banner = {item=278030,name="Scarlet Banner",what="A banner for your camp, for looks only. Any profession.",

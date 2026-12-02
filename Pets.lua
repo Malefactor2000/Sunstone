@@ -77,8 +77,9 @@ local function BeastRow(b, extra)
   if extra then bits[#bits + 1] = extra end
   local e = NS.PetPlan and NS.PetPlan.Beast(b[1])
   local f = e and e.f
-  return { t = b[2], d = table.concat(bits, "  ·  "), m = p and p.m, x = p and p.x, y = p and p.y, face = b[1], tex = f and (I .. f.icon) or nil,
-           actLabel = "Show", act = f and function() NS.PetPlan.Open(b[1]) end or nil }
+  local known = (tonumber(b[1]) or 0) > 0 -- 0 = a beast from the guides whose creature ID nobody has recorded yet
+  return { t = b[2], d = table.concat(bits, "  ·  "), m = p and p.m, x = p and p.x, y = p and p.y, face = known and b[1] or nil, tex = f and (I .. f.icon) or nil,
+           actLabel = "Show", act = known and f and function() NS.PetPlan.Open(b[1]) end or nil }
 end
 
 -- Beasts of a family you could tame at your level, the best ones (closest to your level) first

@@ -256,6 +256,11 @@ local function Via(n)
   return #out > 0 and out or nil, len
 end
 
+-- Crossings learned from your own walks (see LearnNew below): { m, x, y, to, i } in NS.db.xings, both directions, account-wide
+local function Learned()
+  return NS.db and type(NS.db.xings) == "table" and NS.db.xings or {}
+end
+
 local function Link(a, b, cost, how)
   a.edges[#a.edges + 1] = { to = b, cost = cost, how = how }
 end
@@ -269,6 +274,13 @@ local function Build()
   for _, c in ipairs(d.cross) do
     local n = Index(AddNode(nodes, { m = c.m, x = c.x, y = c.y, kind = "cross", to = c.to, key = CrossKey(c) }))
     if n then n.via, n.viaLen = Via(n) end
+  end
+  -- ...and the ones you've walked through that no list had (LearnNew)
+  for _, c in ipairs(Learned()) do
+    if type(c) == "table" and Num(c.m) and Num(c.x) and Num(c.y) and Num(c.to) then
+      local n = Index(AddNode(nodes, { m = c.m, x = c.x, y = c.y, kind = "cross", to = c.to, key = CrossKey(c) }))
+      if n then n.via, n.viaLen = Via(n) end
+    end
   end
   for _, n in ipairs(nodes) do
     if n.kind == "cross" then
@@ -349,13 +361,26 @@ local function Walks(p, list)
   return out
 end
 
+-- Zones far above your level (Western Plaguelands at 16): walking or sailing into one counts as this much longer per
+-- level over, so the way round wins where there is one. Landing at a flight master doesn't count, and the times shown
+-- stay the real ones.
+T.DANGER_MARGIN, T.DANGER_PER_LEVEL = 5, 60
+local function Level() local l = UnitLevel and UnitLevel("player"); return type(l) == "number" and l or 0 end
+local function Danger(m)
+  local lv, me = Load().levels[m], Level()
+  if not lv or me <= 0 then return 0 end
+  local over = lv[1] - (me + T.DANGER_MARGIN)
+  return over > 0 and over * T.DANGER_PER_LEVEL or 0
+end
+T.Danger = Danger
+
 -- opts.walk: on foot (and boats / zeppelins) only, no flights (Sunstone can't tell which flight paths you know),
 -- and the target only from inside its own zone: never a straight line over a zone's mountains.
 local function Route(start, target, opts)
   local g = Build()
   local walk = opts and opts.walk
   local goal = { kind = "goal" }
-  local dist, prev, done = { [start] = 0 }, {}, {}
+  local dist, prev, done, risk = { [start] = 0 }, {}, {}, { [start] = 0 }
   local function Edges(n)
     if n == goal then return {} end
     local e = {}
@@ -376,14 +401,32 @@ local function Route(start, target, opts)
     if not cur or cur == goal then break end
     done[cur] = true
     for _, e in ipairs(Edges(cur)) do
-      local nd = cd + e.cost
-      if not dist[e.to] or nd < dist[e.to] then dist[e.to], prev[e.to] = nd, { from = cur, how = e.how } end
+      local extra = (e.how ~= "fly" and e.to.m and Canon(e.to.m) ~= Canon(cur.m)) and Danger(e.to.m) or 0
+      local nd = cd + e.cost + extra
+      if not dist[e.to] or nd < dist[e.to] then dist[e.to], prev[e.to], risk[e.to] = nd, { from = cur, how = e.how }, risk[cur] + extra end
     end
   end
   if not dist[goal] then return nil end
   local path, n = {}, goal
   while prev[n] do table.insert(path, 1, { node = n, from = prev[n].from, how = prev[n].how }); n = prev[n].from end
-  return path, dist[goal]
+  return path, dist[goal] - risk[goal]
+end
+
+-- a zone on the way that's well above you: say so (nothing when it isn't)
+local function Careful(m)
+  local lv = Load().levels[m]
+  if not lv or Danger(m) <= 0 then return "" end
+  return string.format("  ·  careful: %s is levels %d-%d", MapName(m), lv[1], lv[2])
+end
+
+-- How to get off a ride safely, by where it goes and for which side: only what a player found out there, never a guess.
+local RIDE_NOTES = {
+  { dest = "Dalaran, Alterac Mountains", side = "H", text = "Dalaran's guards kill Horde: jump off the airship into the moat before it docks." },
+}
+function T.RideNote(dest)
+  for _, n in ipairs(RIDE_NOTES) do
+    if n.dest == dest and n.side:find(Me(), 1, true) then return n.text end
+  end
 end
 
 -- the route as a few plain steps (rows for the window: t, d, m/x/y for Map and Go)
@@ -396,10 +439,12 @@ local function Steps(path, target)
       rows[#rows + 1] = { t = string.format("Fly from %s to %s", a.name or "the flight master", b.name or "the flight master"),
                           d = Where(a) .. " → " .. MapName(b.m) .. "  (if you know that flight path)", m = a.m, x = a.x / 100, y = a.y / 100 }
     elseif s.how:sub(1, 5) == "ride:" then
-      rows[#rows + 1] = { t = string.format("Take the %s to %s", a.label or "boat", s.how:sub(6)), d = "Leaves from " .. Where(a),
-                          m = a.m, x = a.x / 100, y = a.y / 100 }
+      local how = T.RideNote(s.how:sub(6))
+      local fer = NS.Ferry and NS.Ferry.Line(a) -- when it next leaves, from your own sightings (Ferry.lua)
+      rows[#rows + 1] = { t = string.format("Take the %s to %s", a.label or "boat", s.how:sub(6)), d = "Leaves from " .. Where(a) .. Careful(b.m)
+                            .. (how and ("\nHow: " .. how) or "") .. (fer and ("\n" .. fer) or ""), m = a.m, x = a.x / 100, y = a.y / 100 }
     elseif s.how == "cross" then
-      rows[#rows + 1] = { t = "Cross into " .. MapName(b.m), d = "Border at " .. Where(a), m = a.m, x = a.x / 100, y = a.y / 100 }
+      rows[#rows + 1] = { t = "Cross into " .. MapName(b.m), d = "Border at " .. Where(a) .. Careful(b.m), m = a.m, x = a.x / 100, y = a.y / 100 }
     elseif s.how == "walk" and b.kind == "goal" then
       if target.kind == "point" then
         rows[#rows + 1] = { t = "Then on to " .. target.name, d = Where(target.node), m = target.node.m, x = target.node.x / 100, y = target.node.y / 100 }
@@ -469,8 +514,8 @@ function T.NextHop(here, p)
   end
   if Canon(here.m) == Canon(p.m) then return nil end
   -- where you stand matters too (a zone can have several crossings): roughly, in tenths of the map
-  local key = string.format("%d:%d,%d>%d:%.0f,%.0f", here.m, math.floor((here.x or 0) / 10), math.floor((here.y or 0) / 10),
-                            p.m, p.x, p.y)
+  local key = string.format("%d:%d,%d>%d:%.0f,%.0f@%d", here.m, math.floor((here.x or 0) / 10), math.floor((here.y or 0) / 10),
+                            p.m, p.x, p.y, Level()) -- (and your level: zones well above it are avoided)
   if hopCache[key] ~= nil then return Through(here, hopCache[key] or nil) end
   local node = { m = p.m, x = p.x, y = p.y }
   node.wx, node.wy, node.inst = World(p.m, p.x, p.y)
@@ -498,7 +543,7 @@ end
 local dockCache = {}
 function T.Dock(here, p)
   if not (here and here.m and here.wx and p and p.m) then return nil end
-  local key = string.format("%d:%d,%d>%d:%.0f,%.0f", here.m, math.floor((here.x or 0) / 10), math.floor((here.y or 0) / 10), p.m, p.x, p.y)
+  local key = string.format("%d:%d,%d>%d:%.0f,%.0f@%d", here.m, math.floor((here.x or 0) / 10), math.floor((here.y or 0) / 10), p.m, p.x, p.y, Level())
   if dockCache[key] ~= nil then return dockCache[key] or nil end
   local node = { m = p.m, x = p.x, y = p.y }
   node.wx, node.wy, node.inst = World(p.m, p.x, p.y)
@@ -509,7 +554,8 @@ function T.Dock(here, p)
       -- (the ride that leaves this land: a tram between two cities doesn't count)
       if s.how:sub(1, 5) == "ride:" and s.from.inst == here.inst and s.node.inst ~= here.inst then
         local a = s.from
-        dock = { m = a.m, x = a.x, y = a.y, wx = a.wx, wy = a.wy, inst = a.inst, label = "Take the " .. (a.label or "boat") .. " to " .. s.how:sub(6) }
+        dock = { m = a.m, x = a.x, y = a.y, wx = a.wx, wy = a.wy, inst = a.inst, label = "Take the " .. (a.label or "boat") .. " to " .. s.how:sub(6),
+                 how = T.RideNote(s.how:sub(6)) }
         break
       end
     end
@@ -520,6 +566,34 @@ end
 
 -- For the route line on the world map: every crossing point (both sides of each border, or each boat stop) on the
 -- walking route from a to b, so a leg into another zone bends through the passes. {} within one zone.
+local wayCache = {}
+-- The whole way to a spot, zone by zone, as words ("Hillsbrad Foothills > Arathi Highlands (careful: levels 30-40) > ..."), boats and
+-- zeppelins included; nil within one zone or with no way known. (The arrow and the trail aim at the next crossing only.)
+function T.WayText(here, p)
+  if not (here and here.m and here.wx and p and p.m) or Canon(here.m) == Canon(p.m) then return nil end
+  local key = string.format("%d:%d,%d>%d:%.0f,%.0f@%d", here.m, math.floor((here.x or 0) / 10), math.floor((here.y or 0) / 10), p.m, p.x, p.y, Level())
+  if wayCache[key] ~= nil then return wayCache[key] or nil end
+  local node = { m = p.m, x = p.x, y = p.y }
+  node.wx, node.wy, node.inst = World(p.m, p.x, p.y)
+  local bits = {}
+  if node.wx then
+    local path = Route(here, { kind = "point", node = node, name = "" }, { walk = true })
+    for _, st in ipairs(path or {}) do
+      local text
+      if st.how == "cross" then
+        local lv = Load().levels[st.node.m]
+        text = MapName(st.node.m) .. ((lv and Danger(st.node.m) > 0) and string.format(" (careful: levels %d-%d)", lv[1], lv[2]) or "")
+      elseif st.how:sub(1, 5) == "ride:" then
+        text = "the " .. (st.from.label or "boat") .. " to " .. st.how:sub(6)
+      end
+      if text and text ~= bits[#bits] then bits[#bits + 1] = text end
+    end
+  end
+  local out = #bits > 0 and table.concat(bits, " > ") or false
+  wayCache[key] = out
+  return out or nil
+end
+
 local hopsCache = {}
 function T.Hops(a, b)
   if not a or not b or not a.m or not b.m then return {} end
@@ -528,7 +602,7 @@ function T.Hops(a, b)
     if fp then return fp.points end
   end
   if Canon(a.m) == Canon(b.m) then return {} end
-  local key = string.format("%d:%.0f,%.0f>%d:%.0f,%.0f", a.m, a.x, a.y, b.m, b.x, b.y)
+  local key = string.format("%d:%.0f,%.0f>%d:%.0f,%.0f@%d", a.m, a.x, a.y, b.m, b.x, b.y, Level())
   if hopsCache[key] then return hopsCache[key] end
   local start = { m = a.m, x = a.x, y = a.y }
   start.wx, start.wy, start.inst = World(a.m, a.x, a.y)
@@ -568,6 +642,74 @@ local function Simplify(pts, i, j, out, tol)
     out[#out + 1] = pts[j]
   end
 end
+-- A border you walk over with no known crossing near it (Mulgore up to Skywatcher Plateau -> Stonetalon, say): saved as a
+-- crossing in both directions. Its near side is about APPROACH yards back along your walk (in the old zone); the way through is
+-- that walk up to the border; the far side is where you came into the new zone. Boats, zeppelins and wandering don't count.
+local APPROACH = 110 -- yards back from the border where the near side starts
+local KNOWN = 150    -- yards: a listed or learned crossing this close to the border is the same crossing
+local function Round2(v) return math.floor(v * 100 + 0.5) / 100 end
+local function LearnNew(fromM, toM, inst, pts)
+  local n = #pts
+  local A, B = pts[n - 1], pts[n]
+  if not (A.m == fromM and B.m == toM) then return false end
+  local function Dd(ax, ay, bx, by) return math.sqrt((ax - bx) ^ 2 + (ay - by) ^ 2) end
+  local d = Build()
+  -- already known at this border, in either direction: nothing new
+  for _, a in ipairs(d.byMap[Canon(fromM)] or {}) do
+    if a.kind == "cross" and Canon(a.to) == Canon(toM) and a.inst == inst and a.wx and Dd(a.wx, a.wy, A.x, A.y) < KNOWN then return false end
+  end
+  for _, a in ipairs(d.byMap[Canon(toM)] or {}) do
+    if a.kind == "cross" and Canon(a.to) == Canon(fromM) and a.inst == inst and a.wx and Dd(a.wx, a.wy, B.x, B.y) < KNOWN then return false end
+  end
+  -- a boat or zeppelin dock at either end: that was a ride, not a walk
+  for _, t in ipairs(Load().transport) do
+    local tx, ty, ti = World(t.m, t.x, t.y)
+    if tx and ti == inst and (Dd(tx, ty, A.x, A.y) < 120 or Dd(tx, ty, B.x, B.y) < 120) then return false end
+  end
+  -- the near side: the walk back from the border, about APPROACH yards, staying in the old zone
+  local s, len = n - 1, 0
+  while s > 1 and pts[s - 1].m == fromM do
+    local step = Dd(pts[s - 1].x, pts[s - 1].y, pts[s].x, pts[s].y)
+    if len + step > APPROACH then break end
+    len, s = len + step, s - 1
+  end
+  local S = pts[s]
+  local walk = {}
+  for k = s, n - 1 do walk[#walk + 1] = pts[k] end
+  -- the walk without its dead ends (you came back out of a corner)
+  local clean, i = {}, 1
+  while i <= #walk do
+    local j = i
+    for k = #walk, i + 1, -1 do if Dd(walk[i].x, walk[i].y, walk[k].x, walk[k].y) < 30 then j = k break end end
+    clean[#clean + 1] = walk[j]
+    i = j + 1
+  end
+  local wlen = 0
+  for k = 2, #clean do wlen = wlen + Dd(clean[k - 1].x, clean[k - 1].y, clean[k].x, clean[k].y) end
+  if wlen > 3000 or Wander(clean) then return false end
+  local fx, fy = ZoneXY(fromM, S.x, S.y)
+  local bx, by = ZoneXY(toM, B.x, B.y)
+  if not (fx and bx) then return false end
+  local fwd = { m = fromM, x = Round2(fx), y = Round2(fy), to = toM, i = inst }
+  local rev = { m = toM, x = Round2(bx), y = Round2(by), to = fromM, i = inst }
+  NS.db.xings = Learned()
+  NS.db.xings[#NS.db.xings + 1] = fwd
+  NS.db.xings[#NS.db.xings + 1] = rev
+  -- the way through, forward only (the far side's own walk belongs to the far zone's map)
+  NS.db.via = type(NS.db.via) == "table" and NS.db.via or {}
+  local kept = {}
+  Simplify(clean, 1, #clean, kept, 20)
+  if #kept >= 1 then -- (the near side itself is the node, so the way starts after it)
+    local v = { i = inst }
+    for _, p in ipairs(kept) do v[#v + 1] = math.floor(p.x + 0.5); v[#v + 1] = math.floor(p.y + 0.5) end
+    NS.db.via[CrossKey(fwd)] = v
+  end
+  graph, hopCache, dockCache, hopsCache, wayCache = nil, {}, {}, {}, {}
+  if NS.Arrow then NS.Arrow.hopAt = nil end
+  if NS.Route then NS.Route.arrowZone = nil end
+  return true
+end
+
 function T.LearnCrossing(fromM, toM, inst, pts)
   if not (fromM and toM and inst and type(pts) == "table" and #pts >= 3) or Canon(fromM) == Canon(toM) then return false end
   local function D(a, b) return math.sqrt((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2) end
@@ -582,7 +724,7 @@ function T.LearnCrossing(fromM, toM, inst, pts)
       end
     end
   end
-  if not best then return false end
+  if not best then return LearnNew(fromM, toM, inst, pts) end
   -- the walk from there, without the loops (a dead end you came back out of)
   local walk, i = {}, bi
   while i <= #pts do
@@ -611,7 +753,7 @@ function T.LearnCrossing(fromM, toM, inst, pts)
     NS.db.via[best.key] = v
   end
   -- everything that went the straight way: worked out again
-  graph, hopCache, dockCache, hopsCache = nil, {}, {}, {}
+  graph, hopCache, dockCache, hopsCache, wayCache = nil, {}, {}, {}, {}
   if NS.Arrow then NS.Arrow.hopAt = nil end
   if NS.Route then NS.Route.arrowZone = nil end
   return true
@@ -667,7 +809,45 @@ function T.Directions(target)
       end
     end
   end
+  -- your Hearthstone, when it's ready and its inn is much nearer the target than you are: a suggestion only, never used
+  local hs = T.HearthFor(target, secs)
+  if hs then
+    table.insert(rows, 2, { t = "Use your Hearthstone first", d = string.format(
+      "It's set to %s: from its inn, about %d min on foot to %s, instead of about %d min from here.\nSunstone only suggests it; it never uses it.",
+      hs.bind, Min(hs.secs), name, Min(secs)), m = hs.inn.m, x = hs.inn.x / 100, y = hs.inn.y / 100 })
+  end
   return rows
+end
+
+-- The Hearthstone (item 6948): ready (off cooldown), in your bags, and bound to a town whose inn Sunstone knows. Returns the
+-- inn's spot and the walk from it to the target (secs), when that saves five minutes or more on foot; nil otherwise. Nothing that
+-- Sunstone can't check is assumed: no bind town, no cooldown reading, or no inn for that town means no suggestion.
+local HEARTH = 6948
+function T.HearthFor(target, walkSecs)
+  if not (GetBindLocation and GetItemCount and GetItemCooldown and target and target.node and walkSecs) then return nil end
+  local okB, bind = pcall(GetBindLocation)
+  if not okB or type(bind) ~= "string" or bind == "" then return nil end
+  local okC, count = pcall(GetItemCount, HEARTH)
+  if not okC or type(count) ~= "number" or count < 1 then return nil end
+  local okS, start, dur = pcall(GetItemCooldown, HEARTH)
+  if not okS or type(start) ~= "number" or type(dur) ~= "number" then return nil end
+  local now = GetTime and GetTime() or 0
+  if start > 0 and dur > 0 and start + dur - now > 0 then return nil end
+  local want = bind:lower()
+  local inn
+  for _, n in ipairs(Load().npcs) do
+    if n.code == "inn" and Friendly(n.side) then
+      local zone = MapName(n.m):lower()
+      if zone == want or zone:find(want, 1, true) == 1 then inn = n break end
+    end
+  end
+  if not inn then return nil end
+  local p = { m = inn.m, x = inn.x, y = inn.y, inst = nil }
+  p.wx, p.wy, p.inst = World(inn.m, inn.x, inn.y)
+  if not p.wx then return nil end
+  local path, secs = Route(p, target, { walk = true })
+  if not (path and secs and walkSecs - secs >= 300) then return nil end
+  return { inn = inn, bind = bind, secs = secs }
 end
 
 function T.Nearest(code, label)
@@ -696,6 +876,38 @@ function T.Nearest(code, label)
     for _, r in ipairs(dir) do rows[#rows + 1] = r end
   end
   return rows
+end
+
+-- The nearest spots with this code for your faction, each with its walking time from here (the Nearby page): the three nearest
+-- by line, the quickest on foot wins. secs is nil when no walk is known (another continent, a boat only). Kept a minute per spot.
+local nearCache = {}
+function T.NearestWalk(code)
+  local here = Here()
+  if not here then return nil end
+  local key = code .. "|" .. Canon(here.m) .. "|" .. math.floor(here.x / 4) .. "|" .. math.floor(here.y / 4)
+  local now = GetTime and GetTime() or 0
+  local c = nearCache[key]
+  if c and now - c.t < 60 then return c.r end
+  local cand = {}
+  for _, n in ipairs(Load().npcs) do
+    if n.code == code and Friendly(n.side) then
+      local p = { m = n.m, x = n.x, y = n.y, name = n.name }
+      p.wx, p.wy, p.inst = World(n.m, n.x, n.y)
+      if p.wx then cand[#cand + 1] = { n = n, p = p, d = Dist(here, p) or math.huge } end
+    end
+  end
+  table.sort(cand, function(a, b) return a.d < b.d end)
+  local best
+  for i = 1, math.min(3, #cand) do
+    local e = cand[i]
+    if e.d < math.huge then
+      local path, secs = Route(here, { kind = "point", m = e.p.m, x = e.p.x, y = e.p.y, name = e.n.name, node = e.p }, { walk = true })
+      if path and secs and (not best or secs < best.secs) then best = { n = e.n, secs = secs } end
+    end
+  end
+  if not best and cand[1] then best = { n = cand[1].n } end
+  nearCache[key] = { t = now, r = best }
+  return best
 end
 
 ---------------------------------------------------------------------------
@@ -925,7 +1137,7 @@ local function Key(p) return math.floor(p.wx / 4 + 10000) * 100000 + math.floor(
 local function Nothing() end
 
 local function Reset()
-  hubs, where, hopCache, hopsCache = {}, {}, {}, {}
+  hubs, where, hopCache, hopsCache, wayCache = {}, {}, {}, {}, {}
   hubsFor = (graph and tostring(graph) or "") .. T.version
 end
 

@@ -23,6 +23,7 @@ function Q.Mode()
   return (m == "on" or m == "off") and m or "auto"
 end
 function Q.Shown()
+  if NS.Party and NS.Party.On() then return false end -- (Path to party: quests off, only the way to your party)
   local m = Q.Mode()
   if m == "auto" then return not (NS.QuestDB.Questie() and Questie) end
   return m == "on"
@@ -385,6 +386,7 @@ function Q.Draw()
 end
 -- for the smooth map: there too when Questie draws the game map's own
 function Q.ForAtlas()
+  if NS.Party and NS.Party.On() then return {} end
   if Q.Shown() then return Q.items end
   if Q.Mode() ~= "auto" or not E.Lib() then return {} end
   return List_()

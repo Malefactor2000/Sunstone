@@ -16,9 +16,10 @@ local ADDON, NS = ...
 local V = {}
 NS.Version = V
 V.released = true -- tools/build_release.py turns this on in the public copy: only released copies answer
-V.from = "github" -- where this copy came from: "curseforge" or "github" (tools/build_release.py sets it in each one)
+V.from = "github" -- where this copy came from: "curseforge", "wago" or "github" (tools/build_release.py sets it in each one)
 local GET = {
   curseforge = "Update it in the CurseForge app.",
+  wago = "Update it in the Wago app.",
   github = "Download it from github.com/Malefactor2000/Sunstone/releases",
 }
 
@@ -59,7 +60,7 @@ local function Tell(v)
   local t = Parse(v)
   local major = t and mine and (t[1] > mine[1] or t[2] > mine[2]) -- the first or second number went up
   local what = major and string.format("A major Sunstone update is out: %s", v) or string.format("Sunstone %s is out", v)
-  NS.Print(string.format("|cffffd100%s (you have %s). %s|r", what, NS.version, GET[V.from or ""] or "Get it from CurseForge or GitHub."))
+  NS.Print(string.format("|cffffd100%s (you have %s). %s|r", what, NS.version, GET[V.from or ""] or "Get it from CurseForge, Wago or GitHub."))
 end
 
 -- A newer version someone reported: kept for your next login, and said now if you've only just logged in

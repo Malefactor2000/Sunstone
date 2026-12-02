@@ -456,6 +456,16 @@ function E.QuestOK(qid, anyTime) -- anyTime: a holiday's quest counts even while
   return true
 end
 
+-- Past it already? Done; or another version of it done or taken; or the quest it leads to taken or done (the game doesn't
+-- always mark the first one done, like Report to Kadrak once Kadrak's Warsong Reports is in your log)
+function E.Past(qid)
+  if E.Done(qid) then return true end
+  local log = E.Log()
+  for _, e in pairs(List(Q("Quest", qid, "exclusiveTo"))) do if E.Done(e) or log[e] then return true end end
+  local nxt = Q("Quest", qid, "nextQuestInChain")
+  return type(nxt) == "number" and nxt > 0 and nxt ~= qid and (E.Done(nxt) or log[nxt] ~= nil) or false
+end
+
 -- Quests still to do before this one, in order; nil = this character can't get it.
 function E.Chain(qid, depth, seen)
   depth, seen = depth or 0, seen or {}
@@ -464,6 +474,10 @@ function E.Chain(qid, depth, seen)
   if not E.QuestOK(qid) then return nil end
   local log = E.Log()
   for _, e in pairs(List(Q("Quest", qid, "exclusiveTo"))) do if E.Done(e) or log[e] then return nil end end -- (another version done or taken)
+  -- already past it: the quest it leads to is in your log or done (the game doesn't always mark the first one done, like
+  -- Report to Kadrak once Kadrak's Warsong Reports is taken)
+  local nxt = Q("Quest", qid, "nextQuestInChain")
+  if type(nxt) == "number" and nxt > 0 and nxt ~= qid and (E.Done(nxt) or log[nxt]) then return nil end
   local out, has = {}, {}
   local function add(list, last)
     for _, x in ipairs(list) do if not has[x] then has[x] = true; out[#out + 1] = x end end
@@ -767,6 +781,42 @@ local function Vendors(ids, limit)
 end
 E.Vendors = Vendors
 
+-- Vendors any of your characters has seen selling an item (Recorder.lua reads every vendor window you open):
+-- { { npc, name, c (copper), x (other costs: { 1, currency, n } or { 2, item, n }), favor (costs Merchant's Favor) } }
+function E.SeenSellers(item)
+  local R = NS.Recorder
+  local ok, db = pcall(function() return R and R.DB and R.DB() end)
+  local vend = ok and type(db) == "table" and db.vend
+  local out = {}
+  if not item then return out end
+  for npc, v in pairs(type(vend) == "table" and vend or {}) do
+    local e = type(v) == "table" and type(v.i) == "table" and v.i[item]
+    if type(e) == "table" then
+      local favor = false
+      for _, c in ipairs(List(e.x)) do if c[1] == 1 and c[2] == 3402 then favor = true end end
+      out[#out + 1] = { npc = npc, name = type(v.nm) == "string" and v.nm or nil, c = e.c, x = e.x, favor = favor }
+    end
+  end
+  return out
+end
+-- what a seen seller asks: "costs 60 Merchant's Favor (you have 245)", "2g 50s", "costs 3 x Some Token"
+function E.CostText(sv)
+  local bits = {}
+  for _, c in ipairs(List(sv.x)) do
+    if c[1] == 1 and c[2] == 3402 then
+      local cur = NS.Currency and NS.Currency(3402)
+      bits[#bits + 1] = string.format("costs %d Merchant's Favor%s", c[3], cur and string.format(" (you have %d)", cur.quantity) or "")
+    elseif c[1] == 1 then
+      local info = C_CurrencyInfo and C_CurrencyInfo.GetCurrencyInfo and C_CurrencyInfo.GetCurrencyInfo(c[2])
+      bits[#bits + 1] = string.format("costs %d %s", c[3], type(info) == "table" and info.name or "of a currency")
+    elseif c[1] == 2 then
+      bits[#bits + 1] = string.format("costs %d x %s", c[3], E.ItemName(c[2]))
+    end
+  end
+  if (sv.c or 0) > 0 then bits[#bits + 1] = NS.Money(sv.c) end
+  return table.concat(bits, ", ")
+end
+
 -- The ways to get a recipe (for its own page and for crafting): rows, and the quickest one's minutes
 function E.RecipeSources(r)
   local out = {}
@@ -801,6 +851,21 @@ function E.RecipeSources(r)
     end
     out[#out + 1] = { mins = v.mins + (r.fav and 60 or 2) + (r.rep and 120 or 0), label = "Sold by " .. v.name, place = v.p, d = table.concat(bits, "\n") }
   end
+  -- vendors you've seen selling it (any of your characters opened their window): fills in what the data misses, like
+  -- Forever's Merchant's Favor patterns
+  local listed = {}
+  for _, id in pairs(List(r.v)) do listed[id] = true end
+  for _, sv in ipairs(E.SeenSellers(r.ri)) do
+    if not listed[sv.npc] then
+      local p, mins = E.Nearest(E.Points("Npc", sv.npc))
+      local known = not p and E.Data().npcs[sv.npc] -- (Forever's own vendors: Sunstone's data has their spot)
+      if known and known[2] and known[3] then p = E.Point(known[2], known[3] / 100, known[4] / 100) end
+      local cost = E.CostText(sv)
+      out[#out + 1] = { mins = (mins or 30) + (sv.favor and 60 or 2), place = p,
+                        label = "Sold by " .. (sv.name or E.NpcName(sv.npc)) .. (cost ~= "" and (" (" .. cost .. ")") or ""),
+                        d = (p and (PlaceText(p) .. "\n") or "") .. "Seen at their window." }
+    end
+  end
   for _, qid in ipairs(r.qs or {}) do
     local qr = E.QuestRoute(qid)
     if qr then out[#out + 1] = { mins = qr.mins, label = qr.label, place = qr.place, d = qr.d } end
@@ -812,7 +877,10 @@ function E.RecipeSources(r)
     local ah = NS.Collect.AuctionRow(r.ri)
     if ah then out[#out + 1] = { mins = 8, label = ah.t, d = ah.d } end
   end
-  if #out == 0 then out[1] = { mins = 500, label = "Where this recipe comes from isn't known yet" } end
+  if #out == 0 then
+    out[1] = { mins = 500, label = "Where this recipe comes from isn't known yet",
+               d = "Open a vendor's window and Sunstone remembers what they sell, for all your characters (Forever's Merchant's Favor vendors sell many patterns)." }
+  end
   table.sort(out, function(a, b) return a.mins < b.mins end)
   return out
 end

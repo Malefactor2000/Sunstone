@@ -213,6 +213,27 @@ local function Overview(prof, info, rows)
         rows[#rows + 1] = RecipeRow(learn[k], string.format("Skill %s%s%s", learn[k].k or "?", fee and fee > 0 and (", " .. NS.Money(fee)) or "", t and (", " .. t.name) or ""))
       end
     end
+    -- the ones no trainer teaches: patterns, plans, formulas and schematics from vendors, drops, quests and reputations
+    local pats, all = {}, 0
+    for _, r in ipairs(E.Data().recipes[prof]) do
+      r.prof = prof
+      if r.ri and not r.st and (not r.sd or r.sd == E.Side()) and not P.Known(r) then
+        all = all + 1
+        if (r.k or 0) <= rank then pats[#pats + 1] = r end -- every one up to your skill, however far below it
+      end
+    end
+    table.sort(pats, function(a, b) if (a.k or 0) ~= (b.k or 0) then return (a.k or 0) > (b.k or 0) end return (a.n or "") < (b.n or "") end)
+    if all > 0 then
+      rows[#rows + 1] = { h = string.format("Recipes you could find, up to your skill (%d; no trainer teaches these)", #pats) }
+      if #pats == 0 then rows[#rows + 1] = { t = "You have every one up to your skill", still = true } end
+      for k = 1, #pats do
+        local c = P.Color(pats[k], rank)
+        rows[#rows + 1] = RecipeRow(pats[k], string.format("Skill %s%s\n%s", pats[k].k or "?", c and (", " .. c .. " for you") or "",
+                                                          P.HowText and P.HowText(pats[k]) or ""))
+      end
+      rows[#rows + 1] = { t = string.format("Every one you don't have yet, above your skill too (%d)", all), d = "By where it comes from: vendors, drops, quests, reputations.",
+                          page = function() return P.PatternsPage(prof) end }
+    end
   end
   if rank then
     rows[#rows + 1] = { h = "Trainers near you" }
@@ -265,7 +286,22 @@ local function Gathering(prof, rows)
     local d = e.o .. (e.need and prof == "Mining" and string.format(" (skill %d%s)", e.need, rank < e.need and ", not yet" or "") or "")
     if b and b.place then d = d .. "\nNearest: " .. E.PlaceText(b.place) end
     if price then d = d .. "\nAuction House: " .. NS.Money(price) end
-    rows[#rows + 1] = E.At({ t = E.ItemName(e.id), i = e.id, d = d }, b and b.place)
+    local row = E.At({ t = E.ItemName(e.id), i = e.id, d = d }, b and b.place)
+    -- every spot it grows on the map (they're always the same spots)
+    local Mp = NS.MapPins
+    if Mp and type(_G.SunstoneNodes) == "table" and _G.SunstoneNodes[e.o] then
+      local on = Mp.On("g:" .. e.o)
+      row.actLabel, row.ring = on and "Spots on" or "Spots", on and "good" or nil
+      row.act = function()
+        Mp.Set("g:" .. e.o, not on)
+        if NS.Atlas and NS.Atlas.Shown and NS.Atlas.Shown() and NS.Atlas.Redraw then NS.Atlas.Redraw() end
+        if NS.Window then NS.Window.Refresh() end
+      end
+      local o = e.o
+      row.page = function() return Mp.NodePage(o) end
+      row.d = row.d .. "\n\"Spots\" turns every place it grows on or off on your map. Click it for the best places to gather."
+    end
+    rows[#rows + 1] = row
   end
   if n == 0 then rows[#rows + 1] = { t = "Fish from any open water; schools on the minimap give more." } end
 end
@@ -344,8 +380,8 @@ local function BandPage(prof, lo, hi)
     local k = r.k or 0
     if k >= lo and k <= hi and #rows < 160 then
       local c = P.Color(r, rank)
-      local src = r.st and "known from the start" or r.ri and (r.fav and (r.fav .. " Merchant's Favor") or "a recipe item") or "trainer"
-      rows[#rows + 1] = RecipeRow(r, string.format("Skill %s, %s%s%s", r.k or "?", src, c and (", " .. c) or "", P.Known(r) and ", you know it" or ""))
+      local src = r.st and "Known from the start" or (P.HowText and P.HowText(r)) or (r.ri and "A recipe item" or "Trainer")
+      rows[#rows + 1] = RecipeRow(r, string.format("Skill %s%s%s\n%s", r.k or "?", c and (", " .. c) or "", P.Known(r) and ", you know it" or "", src))
       rows[#rows].dim = rank and rank < k or nil
     end
   end
@@ -356,6 +392,12 @@ end
 local function AllRecipes(prof, info, rows)
   if not E.Data().recipes[prof] then Gathering(prof, rows) return end
   local all, rank = Recipes(prof), E.Skill(prof)
+  local find = 0
+  for _, r in ipairs(all) do if r.ri and not r.st and not P.Known(r) then find = find + 1 end end
+  if find > 0 then
+    rows[#rows + 1] = { t = string.format("Recipes no trainer teaches: %d you don't have", find), d = "Patterns, plans, formulas and schematics: from vendors, drops, quests and reputations, and where.",
+                        tex = I .. "INV_Scroll_03", page = function() return P.PatternsPage(prof) end }
+  end
   for lo = 0, 275, 25 do
     local hi = lo + 24
     if lo == 275 then hi = 300 end
@@ -488,11 +530,45 @@ function P.From(r) -- the main way to get it
   if r.qs and #r.qs > 0 then return "quest" end
   local C = NS.Collect
   if (r.d and #r.d > 0) or (C and #C.Drops(r.ri) > 0) then return "drop" end
+  -- a vendor one of your characters saw selling it
+  local seen = E.SeenSellers and E.SeenSellers(r.ri) or {}
+  for _, sv in ipairs(seen) do if sv.favor then return "favor" end end
+  if #seen > 0 then return "vendor" end
   return "none"
 end
 P.find, P.prof, P.from, P.missing = "", nil, "any", false
 local function FromLabel(key) for _, f in ipairs(P.FROM) do if f[1] == key then return f[2] end end end
 local FROM_WORD = { trainer = "Trainer", vendor = "Vendor", drop = "Drop", quest = "Quest", rep = "Reputation", favor = "Merchant's Favor", none = "Source unknown" }
+
+-- Every recipe of a profession you don't know that no trainer teaches, by where it comes from (the lowest skill first)
+local FROM_HEAD = { vendor = "Sold by vendors", drop = "Drops", quest = "Quest rewards", rep = "For a reputation", favor = "For Merchant's Favor",
+                    none = "Nobody has recorded where these come from yet" }
+function P.PatternsPage(prof)
+  local by, rank = {}, E.Skill(prof)
+  for _, r in ipairs(Recipes(prof)) do
+    if r.ri and not r.st and not P.Known(r) then
+      local k = P.From(r)
+      by[k] = by[k] or {}
+      table.insert(by[k], r)
+    end
+  end
+  local rows = {}
+  for _, k in ipairs({ "vendor", "drop", "quest", "rep", "favor", "none" }) do
+    local list = by[k]
+    if list then
+      table.sort(list, function(a, b) if (a.k or 0) ~= (b.k or 0) then return (a.k or 0) < (b.k or 0) end return (a.n or "") < (b.n or "") end)
+      rows[#rows + 1] = { h = string.format("%s (%d)", FROM_HEAD[k], #list) }
+      for n = 1, math.min(#list, 120) do
+        local r = list[n]
+        local c = P.Color(r, rank)
+        rows[#rows + 1] = RecipeRow(r, string.format("Skill %s%s\n%s", r.k or "?", c and (", " .. c .. " for you") or "", P.HowText and P.HowText(r) or ""))
+        rows[#rows].dim = rank and rank < (r.k or 0) or nil
+      end
+    end
+  end
+  if #rows == 0 then rows[1] = { t = "You have every one Sunstone knows of" } end
+  return { title = prof .. ": recipes to find", rows = rows, sub = "No trainer teaches these. Click one for its materials and where to get it." }
+end
 local function FromText(r)
   local k = P.From(r)
   if k == "rep" and r.rep then

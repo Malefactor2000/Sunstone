@@ -2,7 +2,7 @@
 -- Your gear and its upgrades, XP quests, grind spots, gold, professions, factions (reputation, Library Books, Honor),
 -- talents and the route. Tabs along the top; pick on the left, read everything about it on the right. Everything is
 -- worked out in the game (Engine.lua) from a character's first login; the desktop helper is optional.
--- On each row: Map = a star on your map, Go = the arrow. Rows about an item show its icon, and hovering them
+-- On each row: Map = shows it on the map with you (shift-click: a star that stays), Go = the arrow. Rows about an item show its icon, and hovering them
 -- shows the game's own tooltip for that item.
 -- Left-click the minimap button (or type /sun) to open it; right-click turns the quest route on/off.
 
@@ -16,7 +16,7 @@ local TABS = { -- key, name, icon (game icons, so you can see at a glance which 
   { "upgrades", "Gear", I .. "INV_Chest_Chain_05" }, { "route", "XP & Route", I .. "INV_Misc_Map_01" },
   { "grind", "Grind", I .. "INV_Sword_04" }, { "gold", "Gold", I .. "INV_Misc_Coin_01" },
   { "prof", "Professions", I .. "Trade_BlackSmithing" }, { "factions", "Factions", I .. "INV_Jewelry_Ring_03" },
-  { "dungeons", "Dungeons", I .. "INV_Misc_Key_10" },
+  { "dungeons", "Dungeons", I .. "INV_Misc_Key_10" }, { "party", "Party", I .. "Spell_Holy_PrayerOfHealing02" },
   { "collect", "Pets & Mounts", I .. "INV_Box_PetCarrier_01" },
   { "class", "Class", I .. "INV_Misc_Book_09" }, { "talents", "Talents", I .. "INV_Misc_Book_11" },
   { "quests", "Quests", I .. "INV_Misc_Note_01" },
@@ -251,6 +251,11 @@ local function RouteRows()
     rows[1] = { t = "XP run", key = "xprun", tex = X.ICON.pickup, page = X.Page, ring = on and "good" or "warn", actLabel = on and "On" or "Off", act = function() X.SetOn(not on) end,
                 d = X.Busy() and "Looking for quests around here..." or NS.cdb.route.enabled and X.Short() or "Pick up, do and hand in quests in one round" }
   end
+  if NS.Party and NS.Party.On() then
+    rows[#rows + 1] = { t = "Path to party is on", key = "partyon", tex = NS.Party.ICON, ring = "good", actLabel = "Off",
+                        act = function() NS.Party.SetOn(false) end,
+                        d = "Quests are off while the arrow and the map line lead you to your party (Party tab). Off brings them back." }
+  end
   if not (R and NS.cdb.route.enabled) then
     rows[#rows + 1] = { t = "The quest route is off", key = "routeoff", still = true,
                 d = "Route on (above) works out the quickest order through your quests, handing finished ones in on the "
@@ -266,6 +271,14 @@ local function RouteRows()
                         d = "The route covers just this quest; when you hand it in, it moves on to the next quest of its "
                           .. "chain. All quests goes back to the full route.",
                         actLabel = "All quests", act = function() R.Focus(nil) end }
+  else
+    local sole, title
+    if R.SoleOn then sole, title = R.SoleOn() end
+    if sole then
+      rows[#rows + 1] = { t = "Only: " .. (title or "one quest"),
+                          d = "It's the one quest switched On, so the route covers just it. Finished quests join the route "
+                            .. "once another quest is On too (or switch them On on the Quests tab).", still = true }
+    end
   end
   if R.status then rows[#rows + 1] = { t = R.status, d = "" } end
   local n, xp, slots, free = R.Waiting()
@@ -287,6 +300,10 @@ local function RouteRows()
       d = d .. string.format("\nOn the way: %s at %s %.1f, %.1f (the arrow points there first)", hop.label,
                              NS.Travel.MapName(hop.m), hop.x, hop.y)
     end
+    -- the whole way there, zone by zone (for a boat or zeppelin stop: on to the quest on the other side)
+    local Tv = NS.Travel
+    local way = Tv and Tv.WayText and Tv.Here and Tv.WayText(Tv.Here(), s.node.dest or { m = s.m, x = s.x * 100, y = s.y * 100 })
+    if way then d = d .. "\nThe way there: " .. way end
     -- what else there is to hand in at the same place
     local here, left = {}, 0
     for k = 2, #R.stops do
@@ -301,6 +318,7 @@ local function RouteRows()
     local q = s.node.quest
     local tip = type(q) == "table" and q.id and s.node.kind ~= "pickup" and NS.QuestFind and NS.QuestFind.Tip and NS.QuestFind.Tip(q.id)
     if tip then d = d .. "\nHow: " .. tip end
+    if s.node.kind == "travel" and s.node.how then d = d .. "\nHow: " .. s.node.how end
     if NS.Arrow and NS.Arrow.manual then
       d = d .. "\nThe arrow is pointing at a place you chose (" .. (NS.Arrow.manual.title or "?") .. "): Re-plan, or a right-click on the arrow, points it back at the route."
     end
@@ -318,10 +336,20 @@ local function RouteRows()
   end
   local other = #(R.elsewhere or {}) + #(R.unknown or {})
   if other > 0 then
-    local away = R.stops and R.stops[1] and R.stops[1].node.kind == "travel"
-    rows[#rows + 1] = { t = string.format("%d more not on the route", other),
-                        d = away and "On the other continent: the route takes you to the boat or zeppelin first, and picks them up once you land. \"List in chat\" names them."
-                          or "On another continent, or Questie has no spot for them. \"List in chat\" names them." }
+    local trip
+    for k, s in ipairs(R.stops or {}) do if s.node.kind == "travel" then trip = k end end
+    local names = {}
+    for k = 1, math.min(4, #(R.elsewhere or {})) do names[k] = (tostring(R.elsewhere[k]):gsub("^(.-): (.*)$", "%1 (%2)")) end
+    if #(R.elsewhere or {}) > 4 then names[#names + 1] = string.format("%d more", #R.elsewhere - 4) end
+    local d
+    if trip then
+      d = "On the other continent: " .. table.concat(names, ", ") .. ". " .. (trip == 1 and "The route takes you to the boat or zeppelin first"
+            or string.format("Once this side is done, stop %d takes you to the boat or zeppelin", trip))
+          .. " (" .. (R.stops[trip].node.label or "?") .. "), and picks them up once you land. \"List in chat\" names them all."
+    else
+      d = "On another continent, or Questie has no spot for them. \"List in chat\" names them."
+    end
+    rows[#rows + 1] = { t = string.format("%d more not on the route", other), d = d }
   end
   if not nx and not R.status then
     rows[#rows + 1] = { t = "Nothing to route right now", d = "No quest objectives or turn-ins found nearby." }
@@ -334,12 +362,22 @@ end
 ---------------------------------------------------------------------------
 -- Actions on a row
 ---------------------------------------------------------------------------
+-- Map: the place on the map with you in view too, ringed for a minute; nothing stays. Shift-click: a star that stays.
 function W.Mark(row)
   if not row or not row.m then return end
-  local list = NS.cdb.markers
-  list[#list + 1] = { title = row.t, note = row.d and row.d:sub(1, 160), mapID = row.m, x = row.x, y = row.y, from = "window" }
-  if NS.Markers then NS.Markers.Redraw() end
-  NS.Print("star added on your map: " .. row.t .. "  (/sun markers lists them)")
+  if IsShiftKeyDown and IsShiftKeyDown() then
+    local list = NS.cdb.markers
+    list[#list + 1] = { title = row.t, note = row.d and row.d:sub(1, 160), mapID = row.m, x = row.x, y = row.y, from = "window" }
+    if NS.Markers then NS.Markers.Redraw() end
+    NS.Print("star added on your map: " .. row.t .. "  (right-click it to remove it; /sun pins lists them)")
+    return
+  end
+  if NS.MapPins and NS.MapPins.Look then NS.MapPins.Look(row.m, row.x, row.y, row.t, row.d and row.d:match("^[^\n]*")) end
+  if NS.Atlas and NS.Atlas.On and NS.Atlas.On() and NS.Atlas.Look and NS.Atlas.Look(row.m, row.x, row.y) then return end
+  -- the game's own map, on that zone (the smooth map is off)
+  if InCombatLockdown and InCombatLockdown() then NS.Print("the game doesn't let addons open the map in combat: press M.") return end
+  if WorldMapFrame and not WorldMapFrame:IsShown() and ToggleWorldMap then pcall(ToggleWorldMap) end
+  if WorldMapFrame and WorldMapFrame.SetMapID then pcall(WorldMapFrame.SetMapID, WorldMapFrame, row.m) end
 end
 
 function W.Go(row)
@@ -480,6 +518,13 @@ local function Row(list, i)
   r.more:SetTextColor(unpack(C.accent))
   r.more:SetText(">")
   r.map = NS.Button(r, "Map", 40, function() W.Mark(r.data) end)
+  r.map:HookScript("OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_TOP")
+    GameTooltip:AddLine("Show it on the map, with you", C.accent[1], C.accent[2], C.accent[3])
+    GameTooltip:AddLine("Shift-click: a star that stays on your map (right-click the star to remove it).", C.dim[1], C.dim[2], C.dim[3], true)
+    GameTooltip:Show()
+  end)
+  r.map:HookScript("OnLeave", function() GameTooltip:Hide() end)
   r.go = NS.Button(r, "Go", 34, function() W.Go(r.data) end)
   r.go:SetPoint("TOPRIGHT", -7, -7)
   r.map:SetPoint("RIGHT", r.go, "LEFT", -5, 0)
@@ -655,6 +700,7 @@ local function ItemPage(id, row)
     for k = #List(more), 1, -1 do table.insert(rows, 1, more[k]) end
   end
   return { title = NS.Engine.ItemName(id), icon = NS.ItemIcon(id), id = id, rows = rows,
+           make = function() return ItemPage(id, row) end, -- (made again when the game sends the item's details)
            sub = "Click an item below for its own page. Hover an icon for the game's tooltip." }
 end
 
@@ -918,6 +964,7 @@ function W.Refresh()
       or tab == "xp" and NS.Lists.XPRows or tab == "grind" and NS.Lists.GrindRows or tab == "gold" and NS.Lists.GoldRows
       or tab == "prof" and NS.Professions.Rows or tab == "factions" and NS.Factions2.Rows or tab == "class" and NS.Class.Rows
       or tab == "collect" and NS.Collect.Rows or tab == "dungeons" and NS.Dungeons.Rows or tab == "guide" and NS.Guide.Rows
+      or tab == "party" and NS.Party and NS.Party.Rows
     local ok, list = pcall(make or function() return {} end)
     if ok and type(list) == "table" then rows = list
     else NS.Error(tab .. " tab", list); rows = { { t = "Something went wrong on this tab", d = "Type /sun errors to see what.", still = true } } end

@@ -12,7 +12,7 @@
 --     before use.
 
 local ADDON, NS = ...
-NS.version = "2.6.0"
+NS.version = "2.7.0"
 
 function NS.CharKey() return (UnitName("player") or "?") .. "-" .. (GetRealmName() or "?") end
 
@@ -57,6 +57,44 @@ end
 NS.GetItemInfo = Pick("C_Item", "GetItemInfo")
 NS.GetItemInfoInstant = Pick("C_Item", "GetItemInfoInstant")
 NS.GetItemStats = Pick("C_Item", "GetItemStats")
+---------------------------------------------------------------------------
+-- How an item binds, from the game's own item details: Forever made some drops bind when picked up that didn't in
+-- Classic, so no database is trusted for this. The game's bind types: 0 doesn't bind, 1 when picked up, 2 when equipped,
+-- 3 when used, 4 quest item, 7-9 to your account. Nil while the game hasn't sent the item's details yet: asking (any
+-- GetItemInfo) starts that, NS.asked keeps which ones were asked for, and GET_ITEM_INFO_RECEIVED says when they're in.
+-- What the game said is kept (SunstoneDB.binds) so lists can show it without asking; quiet = only what's kept.
+---------------------------------------------------------------------------
+NS.asked = {}
+function NS.Bind(id, quiet)
+  id = tonumber(id)
+  if not id then return nil end
+  local kept = NS.db and type(NS.db.binds) == "table" and NS.db.binds or nil
+  if quiet then return kept and kept[id] or nil end
+  local b = select(14, NS.GetItemInfo(id))
+  if type(b) == "number" then
+    if kept then kept[id] = b end
+    return b
+  end
+  NS.asked[id] = true
+  return kept and kept[id] or nil
+end
+-- Can it go to your other characters (mail, Auction House)?
+function NS.BindGoes(b) return b == 0 or b == 2 or b == 3 or b == 7 or b == 8 or b == 9 end
+local BIND = {
+  [0] = { "doesn't bind", "It doesn't bind: you can mail it to your other characters (same realm and side) or sell it at the Auction House." },
+  [1] = { "binds when picked up", "Only the character who loots it can use it: it can't be mailed to your other characters or sold at the Auction House." },
+  [2] = { "binds when equipped", "Until someone wears it, you can mail it to your other characters (same realm and side) or sell it at the Auction House." },
+  [3] = { "binds when used", "Until it's used, you can mail it to your other characters (same realm and side) or sell it at the Auction House." },
+  [4] = { "quest item", "A quest item: only the character who loots it can use it." },
+  [7] = { "bound to your account", "Bound to your account: it can go to your other characters." },
+}
+BIND[8], BIND[9] = BIND[7], BIND[7]
+-- The game's words for a bind type, short and long; nil for one it hasn't said yet.
+function NS.BindText(b)
+  local w = b and BIND[b]
+  if w then return w[1], w[2] end
+end
+
 NS.GetCVar = Pick("C_CVar", "GetCVar")
 NS.SetCVar = Pick("C_CVar", "SetCVar")
 NS.IsAddOnLoaded = Pick("C_AddOns", "IsAddOnLoaded")
@@ -190,6 +228,7 @@ local function InitDB()
   db.planOverrides = db.planOverrides or {}   -- [Name-Realm] = plan from the helper
   db.planIds = db.planIds or {}
   db.inboxSeen = db.inboxSeen or {}           -- [Name-Realm] = last delivery applied (the helper reads this)
+  db.binds = db.binds or {}                   -- [item] = how it binds, as the game said (NS.Bind)
   db.planOverride, db.lastInboxId = nil, nil  -- 1.0 leftovers
   SunstoneCharDB = SunstoneCharDB or {}
   local c = SunstoneCharDB
@@ -365,7 +404,7 @@ function NS.Setting(group, name, about, get, set) NS.settings[#NS.settings + 1] 
 NS.commands = {}
 function NS.Command(name, help, fn) NS.commands[name] = { help = help, fn = fn } end
 
-local ORDER = { "talents", "quest", "xp", "pet", "stats", "size", "route", "skip", "list", "goal", "upgrades", "flips", "way", "arrow", "trail", "been", "pins", "map", "minimap", "record", "sync", "markers", "go", "clear", "errors" }
+local ORDER = { "talents", "quest", "xp", "pet", "stats", "size", "route", "skip", "list", "goal", "upgrades", "flips", "way", "arrow", "trail", "been", "pins", "tracker", "map", "minimap", "record", "sync", "markers", "go", "clear", "errors" }
 local function Help()
   NS.Print("commands (/sun or /sunstone):")
   for _, name in ipairs(ORDER) do

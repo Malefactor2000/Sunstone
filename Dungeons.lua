@@ -58,6 +58,24 @@ function Dg.Chance(p)
   return string.format("%.2f%%", p)
 end
 
+-- how an item binds, in a loot line: only once the game has said (NS.Bind), and not for junk and materials that don't bind.
+-- need = the items on the page being made that the game hasn't told about yet (the page is redrawn as they come in)
+local need = {}
+local function Bind(id)
+  local b = NS.Bind(id)
+  if b == nil then need[id] = true end
+  return b
+end
+local function BindBit(id, q)
+  local b = Bind(id)
+  local s = NS.BindText(b)
+  if not s or (b == 0 and (q or 1) < 2) then return nil end
+  if NS.BindGoes(b) then return "|cff" .. NS.HEX.accent .. s .. ": can go to an alt|r" end
+  return s
+end
+-- does a boss's loot count for "can go to an alt"? uncommon and better (junk and materials don't bind anyway)
+local function Gear(l) return (l[5] or 1) >= 2 end
+
 -- rows for a list of loot: a small heading per type, its items under it. Returns how many are upgrades for you.
 -- what your characters have seen on this boss's body: how many bodies, and how many of them had an item
 local function Seen(npc)
@@ -83,6 +101,7 @@ function Dg.LootRows(rows, loot, find, npc)
         bits[#bits + 1] = string.format("yours: %d of %d", got, seen.l)
       end
       if slot and slot ~= "" and slot ~= "Miscellaneous" and slot ~= types[l[3]] then bits[#bits + 1] = slot end
+      bits[#bits + 1] = BindBit(l[1], l[5])
       if g then bits[#bits + 1] = string.format("|cff8aa666upgrade for you (+%.1f)|r", g) end
       rows[#rows + 1] = { t = l[2], i = l[1], q = l[5], d = table.concat(bits, "  ·  "), ring = g and "good" or nil, dim = (not g and not Usable(l[1])) or nil }
     end
@@ -97,7 +116,7 @@ local function Mixed(loot)
   return known > 0 and new > 0
 end
 
-local AbilityRow -- (below)
+local AbilityRow, AltCount -- (below)
 
 ---------------------------------------------------------------------------
 -- Pages
@@ -124,7 +143,17 @@ local function QuestRows(rows, d)
   local L = Level()
   for _, x in ipairs(list) do
     local done = E.Done(x[1])
-    local state = done and "done" or log[x[1]] and "in your log" or (x[3] > L and ("from level " .. x[3])) or nil
+    -- part of a chain: the quests before it, how many are done, and the next one (Map and Go lead there instead)
+    local pre, need, got, nextQ = List(x.pre), 0, 0, nil
+    for _, c in ipairs(pre) do
+      if not c[3] then
+        need = need + 1
+        if E.Done(c[1]) then got = got + 1 elseif not nextQ then nextQ = c end
+      end
+    end
+    local blocked = not done and not log[x[1]] and nextQ ~= nil
+    local state = done and "done" or log[x[1]] and "in your log" or blocked and string.format("chain: %d of %d done", got, need)
+      or (x[3] > L and ("from level " .. x[3])) or nil
     local p, _, who = nil, nil, nil
     if not done then
       local ok, a, b, c = pcall(E.QuestStart, x[1])
@@ -133,13 +162,69 @@ local function QuestRows(rows, d)
     end
     local bits = { x[6] }
     if x[7] ~= "" then bits[#bits + 1] = x[7] end
-    if x.note then bits[#bits + 1] = x.note end
+    if blocked then
+      bits[#bits + 1] = string.format("|cffd9a441The end of a quest chain: %d quest%s to do first (below).|r", need - got, need - got == 1 and "" or "s")
+    elseif x.note and #pre == 0 then
+      bits[#bits + 1] = x.note
+    end
     local best
     for _, id in ipairs(List(x[8])) do local g = Gain(id); if g and (not best or g > best[2]) then best = { id, g } end end
     if best then bits[#bits + 1] = string.format("|cff8aa666Reward upgrade: %s (+%.1f)|r", E.ItemName(best[1]), best[2]) end
     rows[#rows + 1] = E.At({ t = x[4] .. (state and ("  (" .. state .. ")") or ""), d = table.concat(bits, "\n"), dim = (done or x[3] > L) and true or nil,
                              ring = log[x[1]] and "good" or nil, page = NS.QuestFind and function() return NS.QuestFind.Page(x[1]) end or nil }, p)
+    -- the chain, step by step: what's done, the next one (with where it starts), what comes after
+    if blocked then
+      for k, c in ipairs(pre) do
+        local cdone, inLog, isNext = E.Done(c[1]), log[c[1]] ~= nil, c == nextQ
+        local sp
+        if (isNext or inLog) and not cdone then
+          local ok, a = pcall(E.QuestStart, c[1])
+          if ok and type(a) == "table" and a.m then sp = a end
+        end
+        local what = cdone and "Done" or inLog and "In your log" or isNext and ("Next" .. (sp and ": Map and Go lead to where it starts" or ""))
+          or c[3] and "Optional: a lead-in, it doesn't hold the chain up" or "After that"
+        rows[#rows + 1] = E.At({ t = string.format("      %d. %s", k, c[2]), d = what, dim = (cdone or not (isNext or inLog)) and true or nil,
+                                 ring = cdone and "good" or nil, hot = isNext or nil,
+                                 page = NS.QuestFind and function() return NS.QuestFind.Page(c[1]) end or nil }, sp)
+      end
+      rows[#rows + 1] = { t = string.format("      %d. %s", #pre + 1, x[4]), d = "Then this one, for " .. d.n .. ".", dim = true, still = true }
+    end
   end
+end
+
+-- Farming a dungeon for your other characters: the boss drops that don't bind when picked up, as the game says.
+local function AltRows(rows, d)
+  local list, checking, total, rest = {}, 0, 0, 0
+  for _, b in ipairs(List(d.bosses)) do
+    for _, l in ipairs(List(b.loot)) do
+      if Gear(l) then
+        total = total + 1
+        local bt = Bind(l[1])
+        if bt == nil then checking = checking + 1 elseif NS.BindGoes(bt) then list[#list + 1] = { l, b.n, bt } end
+      end
+    end
+  end
+  for _, l in ipairs(List(d.trash)) do
+    if Gear(l) then
+      local bt = Bind(l[1])
+      if bt == nil then checking = checking + 1 elseif NS.BindGoes(bt) then rest = rest + 1 end
+    end
+  end
+  if total == 0 and rest == 0 and checking == 0 then return end
+  rows[#rows + 1] = { h = string.format(checking > 0 and "For your other characters (%d so far)" or "For your other characters (%d)", #list) }
+  for _, x in ipairs(list) do
+    local l = x[1]
+    rows[#rows + 1] = { t = l[2], i = l[1], q = l[5], d = string.format("%s  ·  %s  ·  %s", x[2], Dg.Chance(l[6]), (NS.BindText(x[3]))) }
+  end
+  if rest > 0 then
+    rows[#rows + 1] = { t = string.format("%d more from the rest of the dungeon", rest), d = "Marked \"can go to an alt\" under \"Dropped by the rest\", below the bosses.", still = true, dim = true }
+  end
+  if checking > 0 then
+    rows[#rows + 1] = { t = string.format("Asking the game about %d more item%s...", checking, checking == 1 and "" or "s"), d = "This fills in as the game sends their details.", still = true, dim = true }
+  elseif #list == 0 and total > 0 then
+    rows[#rows + 1] = { t = "Nothing the bosses drop can go to another character", d = "Everything they drop binds when picked up: only the character who loots it can use it.", still = true }
+  end
+  rows[#rows + 1] = { t = "How it works", d = "What binds when equipped, or doesn't bind, can be mailed to your other characters on the same realm and side, or sold at the Auction House, as long as nobody has worn it. Sunstone reads this from the game itself.", still = true, dim = true }
 end
 
 local function KeyRows(rows, d)
@@ -154,6 +239,7 @@ end
 
 function Dg.Page(d)
   local rows, L = {}, Level()
+  need = {}
   local fit, words = Fit(d)
   local p = Where(d)
   local top = d.lo > 0 and string.format("Levels %d-%d", d.lo, d.hi) or (d.min > 0 and ("Level " .. d.min) or "Levels not known")
@@ -175,6 +261,7 @@ function Dg.Page(d)
   end
   QuestRows(rows, d)
   KeyRows(rows, d)
+  AltRows(rows, d)
   local n = #List(d.bosses)
   if n > 0 and NS.Look then table.insert(rows, 2, Dg.Gallery(d)) end
   if n > 0 then rows[#rows + 1] = { h = string.format("Bosses and their loot (%d)", n) } end
@@ -206,7 +293,7 @@ function Dg.Page(d)
     end
   end
   rows[#rows + 1] = { t = "About the chances", d = "Classic's, or Forever's own for its new dungeons, where somebody has counted enough kills. \"Chance not known\" means nobody has yet.", still = true, dim = true }
-  return { title = d.n, icon = d.icon ~= "" and d.icon or I .. "INV_Misc_Key_10", rows = rows,
+  return { title = d.n, icon = d.icon ~= "" and d.icon or I .. "INV_Misc_Key_10", rows = rows, need = need,
            sub = (d.raid and ("Raid" .. (d.size and (", " .. d.size .. " players") or "")) or "Dungeon, 5 players") .. "  ·  " .. top,
            maps = { d.m and function() Dg.World(d) end or nil, Dg.Map(d) and function() return Dg.ShowMap(d) end or nil } }
 end
@@ -283,6 +370,38 @@ function Dg.Gallery(d)
     end } }
 end
 
+-- The list's "for alts" count: how many boss drops can go to your other characters, once the game has said for every one
+-- of them (nil until then). The ones not known yet are asked for in the background, a few at a time.
+local queue, queued = {}, {}
+local function ListChanged()
+  NS.Debounce("bindsList", 2, function() local W = NS.Window; if W and W.tab == "dungeons" and W.DataChanged then W.DataChanged() end end)
+end
+Dg.ListChanged = ListChanged
+local function Drain()
+  for _ = 1, 6 do
+    local id = table.remove(queue)
+    if not id then queue.running = nil return end
+    if NS.Bind(id) ~= nil then ListChanged() end -- known at once (the game had it): no event will come for it
+  end
+  C_Timer.After(0.5, Drain)
+end
+function AltCount(d)
+  local n, known = 0, true
+  for _, b in ipairs(List(d.bosses)) do
+    for _, l in ipairs(List(b.loot)) do
+      if Gear(l) then
+        local bt = NS.Bind(l[1], true)
+        if bt == nil then
+          known = false
+          if not queued[l[1]] then queued[l[1]] = true; queue[#queue + 1] = l[1] end
+        elseif NS.BindGoes(bt) then n = n + 1 end
+      end
+    end
+  end
+  if #queue > 0 and not queue.running then queue.running = true; C_Timer.After(1, Drain) end
+  return known and n or nil
+end
+
 function Dg.Rows()
   local raid = Dg.Mode()[1] == "raids"
   local find = (Dg.find or ""):lower()
@@ -307,6 +426,8 @@ function Dg.Rows()
         for _, b in ipairs(List(d.bosses)) do for _, l in ipairs(List(b.loot)) do if Gain(l[1]) then ups = ups + 1 end end end
         local bits = { d.lo > 0 and string.format("%d-%d", d.lo, d.hi) or ("level " .. d.min), extra or d.loc }
         if ups > 0 then bits[#bits + 1] = string.format("|cff8aa666%d upgrade%s|r", ups, ups == 1 and "" or "s") end
+        local alt = AltCount(d)
+        if alt then bits[#bits + 1] = alt > 0 and string.format("|cff%s%d boss drop%s for alts|r", NS.HEX.accent, alt, alt == 1 and "" or "s") or "nothing for alts" end
         table.insert(groups[fit], { t = d.n .. (d.new and "  |cff8f7d68new|r" or ""), d = table.concat(bits, "  ·  "), tex = d.icon ~= "" and d.icon or I .. "INV_Misc_Key_10",
                                     key = "dg" .. d.n, dim = fit ~= "now" or nil, away = (d.side == "Alliance" or d.side == "Horde") and d.side ~= Mine() and 1 or 0, page = function() return Dg.Page(d) end })
       end
@@ -392,7 +513,7 @@ end
 function Dg.Arrived() -- at the door (or gone inside): the line has done its job
   local V = NS.MapView
   local t = V and V.trip
-  if not t then return end
+  if not t or t.party then return end -- (Path to party's line follows your party, and goes when that's switched off)
   local hbd = NS.HBD()
   local wx, wy, inst
   if hbd then wx, wy, inst = hbd:GetPlayerWorldPosition() end
@@ -624,7 +745,7 @@ function Dg.ShowMap(d)
       end)
       v.rows[line] = r
     end
-    r.boss, r.pin, r.n = boss, pin, pin and pin.n or 0
+    r.boss, r.pin, r.n, r.base = boss, pin, pin and pin.n or 0, text
     r:ClearAllPoints()
     r:SetPoint("TOPLEFT", 8, y)
     y = y - 18
@@ -646,11 +767,48 @@ function Dg.ShowMap(d)
   for k = line + 1, #v.rows do v.rows[k]:Hide() end
   for k = v.pinsUsed + 1, #v.pins do v.pins[k]:Hide() end
   Place()
+  Dg.MarkParty()
   return true
+end
+
+-- A boss your party is fighting (you're inside, and so are they): its pin turns blue and grows, its line names them.
+local PARTY = { 0.45, 0.70, 0.95 }
+function Dg.MarkParty()
+  local v = view
+  if not (v and v:IsShown() and v.d) then return end
+  local at = NS.Party and NS.Party.AtBoss and NS.Party.AtBoss(v.d) or {}
+  for k = 1, v.pinsUsed do
+    local p = v.pins[k]
+    local b = p and p.boss
+    if type(b) == "table" then
+      if at[b.n] then p.ring:SetVertexColor(PARTY[1], PARTY[2], PARTY[3], 1); p:SetScale(1.4)
+      elseif b.rare then p.ring:SetVertexColor(0.65, 0.68, 0.75, 1); p:SetScale(1)
+      else p.ring:SetVertexColor(0.79, 0.35, 0.28, 1); p:SetScale(1) end
+    end
+  end
+  for _, r in ipairs(v.rows) do
+    if r:IsShown() and r.base and type(r.boss) == "table" then
+      local who = at[r.boss.n]
+      r.text:SetText(r.base .. (who and ("  |cff73b3f2" .. who .. "|r") or ""))
+    end
+  end
 end
 function Dg.HideMap() if view then view:Hide() end end
 function Dg.View() return view end
 
 function Dg:Init()
   C_Timer.NewTicker(5, function() NS.Safe("dungeon trip", Dg.Arrived) end)
+  -- an item's details came in that Sunstone asked for: keep how it binds, then redraw the dungeon or item page on show,
+  -- and the Dungeons list (its "for alts" counts)
+  NS.On("GET_ITEM_INFO_RECEIVED", function(id, ok)
+    if not (id and NS.asked[id]) then return end
+    NS.asked[id] = nil
+    if ok ~= false then NS.Bind(id) end
+    local W = NS.Window
+    local p = W and W.page
+    if p and ((p.need and p.need[id]) or p.id == id) then
+      NS.Debounce("bindsPage", 0.5, function() local q = W.page; if q and (q.need or q.id) then W.Redo() end end)
+    end
+    ListChanged()
+  end)
 end

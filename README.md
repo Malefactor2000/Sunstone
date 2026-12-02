@@ -34,7 +34,7 @@ so that there is a folder `AddOns\Sunstone` with `Sunstone.toc` in it. Restart t
 | Pets | hunter pet planner, demons, companion pets and mounts in 3D |
 | Talents | plans for every class on your own trees |
 | Professions | cheapest path to skill up, crafting list, profit, recipe search |
-| Dungeons | bosses, loot, inside maps |
+| Dungeons | bosses, loot, inside maps, a tracker that ticks off each boss as it dies |
 | Gold, grind, factions, travel, class guides | and tooltips, auction prices, vendor flips |
 
 `/sun help` lists every command.

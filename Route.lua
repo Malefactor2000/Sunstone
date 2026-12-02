@@ -994,21 +994,47 @@ local function Away(elsewhere, unknown, pts, title, label)
   end
 end
 
--- Nothing left to do on this continent but something to do on another: a stop at the boat, zeppelin or airship
--- that goes there (where the walking route leaves this land), so the arrow and the map line lead to the dock.
+-- Something to do on another continent: a stop at the boat, zeppelin or airship that goes there (where the walking
+-- route leaves this land), so the arrow and the map line lead to the dock. It comes after everything still to do on
+-- this continent (the route's last stop), or first when nothing is left here. The dock can depend on where you set off
+-- (Mulgore's airship from Stonetalon, Orgrimmar's zeppelin from the Crossroads): each one, from here and from the zones
+-- the route goes through, is a choice, and the route takes whichever is nearest where it ends up.
 local function TravelNode(nodes, elsewhere)
-  for _, nd in ipairs(nodes) do if nd.kind ~= "sell" then return nil end end
+  local deps = {}
+  for i, nd in ipairs(nodes) do if nd.kind ~= "sell" then deps[#deps + 1] = i end end
   local T = NS.Travel
   local spots = elsewhere.spots
   if not (spots and #spots > 0 and T and T.Dock and T.Here) or (UnitIsGhost and UnitIsGhost("player")) then return nil end
   local here = T.Here()
   if not here then return nil end
+  -- where the route may end: hand-ins first (towns), a spot or so per tenth of a map
+  local function Cell(m, x, y) return string.format("%d:%d,%d", m, math.floor(x / 10), math.floor(y / 10)) end
+  local froms, cells = { here }, { [Cell(here.m, here.x, here.y)] = true }
+  for pass = 1, 2 do
+    for _, i in ipairs(deps) do
+      local nd = nodes[i]
+      local c = nd.cands and nd.cands[1]
+      if #froms >= 8 then break end
+      if c and c.m and c.wx and (nd.kind == "turnin") == (pass == 1) and not cells[Cell(c.m, c.x * 100, c.y * 100)] then
+        cells[Cell(c.m, c.x * 100, c.y * 100)] = true
+        froms[#froms + 1] = { m = c.m, x = c.x * 100, y = c.y * 100, wx = c.wx, wy = c.wy, inst = here.inst }
+      end
+    end
+  end
   for k = 1, math.min(#spots, 6) do
     local sp = spots[k]
-    local ok, dock = pcall(T.Dock, here, { m = sp.p.m, x = sp.p.x * 100, y = sp.p.y * 100 })
-    if ok and dock then
-      return { kind = "travel", quest = { title = sp.title or "?" }, label = dock.label, key = "travel", deps = {}, ready = true, work = 0, hold = 0,
-               cands = { { wx = dock.wx, wy = dock.wy, inst = dock.inst, m = dock.m, x = dock.x / 100, y = dock.y / 100, n = 1 } } }
+    local cands, seen = {}, {}
+    for _, f in ipairs(froms) do
+      local ok, dock = pcall(T.Dock, f, { m = sp.p.m, x = sp.p.x * 100, y = sp.p.y * 100 })
+      local at = ok and dock and string.format("%d:%.1f,%.1f", dock.m, dock.x, dock.y)
+      if at and not seen[at] then
+        seen[at] = true
+        cands[#cands + 1] = { wx = dock.wx, wy = dock.wy, inst = dock.inst, m = dock.m, x = dock.x / 100, y = dock.y / 100, n = 1, label = dock.label, how = dock.how }
+      end
+    end
+    if #cands > 0 then
+      return { kind = "travel", quest = { title = sp.title or "?" }, label = cands[1].label, how = cands[1].how, dest = { m = sp.p.m, x = sp.p.x * 100, y = sp.p.y * 100 }, key = "travel", deps = deps, ready = #deps == 0, work = 0,
+               hold = 0, cands = cands }
     end
   end
 end
@@ -1107,10 +1133,28 @@ function R.HereNow()
   return wx and { wx = wx, wy = wy, inst = inst } or nil
 end
 
+-- Just one quest of your log switched On (and no XP run or goal plan): the route follows only that one, as if you'd
+-- picked it with Go, so finished quests (which join on their own) don't pull it elsewhere. Switch them On to hand them in too.
+function R.SoleOn()
+  if FocusID() or (NS.XPRun and NS.XPRun.On and NS.XPRun.On()) then return nil end
+  local goal = NS.cdb.goal
+  if type(goal) == "table" and type(goal.quests) == "table" and #goal.quests > 0 then return nil end
+  local inc = NS.cdb.route and NS.cdb.route.include
+  if type(inc) ~= "table" then return nil end
+  local one
+  for _, q in ipairs(QuestLog()) do
+    if inc[q.id] == true and not q.failed then
+      if one then return nil end
+      one = q
+    end
+  end
+  return one and one.id, one and one.title
+end
+
 function R.BuildNodes(here)
   local nodes, elsewhere, unknown = {}, {}, {}
   local free = CheckBags()
-  local focus = FocusID()
+  local focus = FocusID() or R.SoleOn()
   local focusInLog = false
   for _, q in ipairs(QuestLog()) do
     if q.id == focus then focusInLog = true end
@@ -1198,6 +1242,7 @@ function R.BuildNodes(here)
   local function Want(qid)
     if type(qid) ~= "number" or seen[qid] or R.skipped[qid .. ":pickup"] then return end
     if C_QuestLog.IsQuestFlaggedCompleted and C_QuestLog.IsQuestFlaggedCompleted(qid) then return end
+    if NS.Engine and NS.Engine.Past and NS.Engine.Past(qid) then return end -- (another version, or the next quest, already taken)
     seen[qid] = true
     more[#more + 1] = qid
   end
@@ -1522,6 +1567,7 @@ function R.Compute(force)
     for _, o in ipairs(list) do
       local nd = nodes[o.node]
       local c = nd.cands[o.c]
+      if nd.kind == "travel" and c.label then nd.label, nd.how = c.label, c.how end -- (the dock the route chose)
       local t, fly = nil, nil
       if opts.travel then t, fly = opts.travel(prev, c) end
       R.stops[#R.stops + 1] = { node = nd, key = nd.key, wx = c.wx, wy = c.wy, inst = from.inst, m = c.m, x = c.x, y = c.y, secs = t, fly = fly, who = c.who }
@@ -1559,6 +1605,7 @@ function R.Pause()
 end
 
 function R.Enable(on)
+  if on and NS.Party and NS.Party.On() then NS.Party.SetOn(false, "route") end -- (the route and Path to party don't run together)
   NS.cdb.route.enabled = on and true or false
   if on then
     R.paused, R.sig = false, nil

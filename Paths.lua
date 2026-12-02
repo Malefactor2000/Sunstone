@@ -106,6 +106,8 @@ function P.Tick()
   local N, hbd = NS.Nav, NS.HBD()
   if not (N and N.Cell and hbd) then return end
   if IsInInstance and IsInInstance() then last = nil return end
+  -- down in Undercity: those spots would open up the ground above it (its floors have their own data, Layers.lua)
+  if NS.Layers and NS.Layers.AnyDown() then last = nil return end
   local x, y, inst = hbd:GetPlayerWorldPosition()
   if not x or not N.Has(inst) or not OnFoot() then last = nil return end
   local now = GetTime()

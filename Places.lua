@@ -488,8 +488,10 @@ function Pl.ItemExtra(id)
     if ok4 and type(text) == "string" and text:find("uction", 1, true) then bits[#bits + 1] = text end
   end
   local v = Sell and Sell.Verdict(id)
-  if #bits > 0 or v then
+  local bind, bindWhy = NS.BindText(NS.Bind(id)) -- the game's own word on it (Forever changed some)
+  if #bits > 0 or v or bind then
     Head("Worth")
+    if bind then rows[#rows + 1] = { t = bind:gsub("^%l", string.upper), d = bindWhy, still = true, key = "ibind" } end
     if #bits > 0 then rows[#rows + 1] = { t = "What it's worth", d = table.concat(bits, "\n"), still = true, key = "iworth" } end
     if v then rows[#rows + 1] = { t = "|cff" .. Sell.HEX[v.v] .. Sell.WORD[v.v] .. "|r", d = v.why, still = true, key = "isell" } end
   end

@@ -25,10 +25,17 @@ local function NewPin(size)
     GameTooltip:AddLine("Sunstone #" .. (mk.n or "?") .. ": " .. (mk.title or "Marker"), 0.77, 0.62, 0.45)
     if mk.note then GameTooltip:AddLine(mk.note, 0.86, 0.85, 0.81, true) end
     GameTooltip:AddLine(string.format("%.1f, %.1f", (mk.x or 0) * 100, (mk.y or 0) * 100), 0.6, 0.6, 0.6)
-    GameTooltip:AddLine("/sun go " .. (mk.n or "?") .. " for the arrow · /sun clear " .. (mk.n or "?") .. " to remove", 0.6, 0.6, 0.6)
+    GameTooltip:AddLine("Right-click: remove it · /sun go " .. (mk.n or "?") .. " for the arrow", 0.6, 0.6, 0.6)
     GameTooltip:Show()
   end)
   f:SetScript("OnLeave", function() GameTooltip:Hide() end)
+  f:SetScript("OnMouseUp", function(self, button)
+    if button == "RightButton" and self.marker then
+      GameTooltip:Hide()
+      M.Remove(self.marker)
+      NS.Print("star removed.")
+    end
+  end)
   return f
 end
 
@@ -132,6 +139,12 @@ function M.ApplyInbox()
   if type(inbox.message) == "string" and inbox.message ~= "" then NS.Print("|cffccb894" .. NS.Clean(inbox.message, 200) .. "|r") end
   if added > 0 then NS.Print(added .. " marker" .. (added == 1 and "" or "s") .. " added (stars on your map). /sun markers lists them.") end
   if inbox.clear and added == 0 then NS.Print("markers cleared.") end
+end
+
+function M.Remove(mk)
+  local list = List()
+  for i = #list, 1, -1 do if list[i] == mk then table.remove(list, i) end end
+  M.Redraw()
 end
 
 function M.Add(mk)

@@ -1,7 +1,9 @@
 -- Sunstone: a trail of dots on the minimap (and world map) to where you're going, planned around the terrain
 -- (Nav.lua). It follows whatever the arrow is set to (the route's next stop or zone crossing, or a place
 -- you picked), else any TomTom waypoint you set yourself. Gold dots = walking, blue = swimming, gray = a straight line where no
--- walkable way was found. Re-plans when the destination changes or you wander off the line.
+-- walkable way was found. Re-plans when the destination changes or moves, when you wander off the line, once more when you get
+-- near a destination you set out for from far off (what you've walked since counts), and now and then while a gray straight
+-- line is all there is. While a new plan is worked out, the old line and the arrow along it stay up.
 -- Information only: it draws a line to follow. It never moves the character.
 
 local _, NS = ...
@@ -15,16 +17,25 @@ local SPACING, MAX_DOTS = 9, 48          -- minimap: a dot every 9 yards, up to 
 local WORLD_SPACING, MAX_WORLD = 30, 220 -- world map
 local OFF_PATH = 30                      -- re-plan when you're this far from the line
 local ARRIVED = 8
+local FAR, CLOSE = 350, 150              -- a plan made from farther than FAR is made again once you're within CLOSE
+local RETRY_SECS, RETRY_MOVED = 12, 150  -- a gray line is tried again (not sooner than this) once you're a quarter nearer or this far on
+local MIN_GAP = 1.5                      -- seconds between new plans (a destination that keeps moving)
 local BUDGET_MS = 3                      -- planning time per frame
 local GOLD, BLUE, GRAY = { 0.98, 0.78, 0.25 }, { 0.35, 0.65, 1.0 }, { 0.65, 0.65, 0.65 }
 
 local miniDots, worldDots = {}, {}
-local job, path, plan       -- plan = { inst, tx, ty, straight }
-Tr.status = "Off"
+local job, path, plan       -- plan = { inst, tx, ty, title, m, down, straight, from (yards away when made), at (when), sx, sy }
+Tr.status = "Off"           -- path.gray: a plain straight line (no walkable way known)
 
 local function Enabled() return NS.db and NS.db.trail ~= false end
+local function Now() return GetTime and GetTime() or 0 end
 
 local function Dist(ax, ay, bx, by) return sqrt((ax - bx) ^ 2 + (ay - by) ^ 2) end
+
+-- Does the line drawn now lead to (tx, ty)? (so it can stay up, arrow and all, while a new plan for the same spot is made)
+local function Leads(tx, ty)
+  return path ~= nil and #path >= 2 and Dist(path[#path][1], path[#path][2], tx, ty) <= 3
+end
 
 local function Dot(pool, i, size)
   local d = pool[i]
@@ -70,8 +81,7 @@ end
 
 -- The spot `yards` further along the trail and how far is left to walk, for the arrow (nil: no trail to tx, ty, or only a straight line)
 function Tr.Ahead(px, py, yards, tx, ty)
-  if not path or #path < 2 or not plan or plan.straight or job then return nil end
-  if Dist(plan.tx, plan.ty, tx, ty) > 3 then return nil end
+  if not Leads(tx, ty) or path.gray then return nil end
   local best, bi, bx, by = math.huge, 1, path[1][1], path[1][2]
   for i = 1, #path - 1 do
     local ax, ay, cx, cy = path[i][1], path[i][2], path[i + 1][1], path[i + 1][2]
@@ -84,6 +94,7 @@ function Tr.Ahead(px, py, yards, tx, ty)
   end
   if best > OFF_PATH * 2 then return nil end
   local left, need, ox, oy = best, yards, nil, nil
+  local note, noteAt
   local x, y = bx, by
   for i = bi, #path - 1 do
     local ex, ey = path[i + 1][1], path[i + 1][2]
@@ -92,9 +103,10 @@ function Tr.Ahead(px, py, yards, tx, ty)
     need = need - seg
     left = left + seg
     x, y = ex, ey
+    if not note and path[i + 1].note then note, noteAt = path[i + 1].note, left - best end
   end
   if not ox then ox, oy = x, y end
-  return ox, oy, left
+  return ox, oy, left, note, noteAt
 end
 
 -- Walk along the path from the spot closest to (px, py), calling fn(x, y, water) every `spacing` yards.
@@ -132,7 +144,7 @@ end
 local function Draw(px, py, inst)
   local pins = NS.Pins()
   if not pins or not path then return end
-  local color = plan and plan.straight and GRAY
+  local color = path.gray and GRAY
   local i = 0
   local off = Walk(px, py, SPACING, MAX_DOTS, function(x, y, water)
     i = i + 1
@@ -151,7 +163,7 @@ end
 local function DrawWorld(px, py, inst)
   local pins = NS.Pins()
   if not pins or not path or not pins.AddWorldMapIconWorld then return end
-  local color = plan and plan.straight and GRAY
+  local color = path.gray and GRAY
   local i = 0
   Walk(px, py, WORLD_SPACING, MAX_WORLD, function(x, y, water)
     i = i + 1
@@ -166,10 +178,21 @@ local function DrawWorld(px, py, inst)
   end
 end
 
-local function Start(inst, px, py, tx, ty, title)
-  plan = { inst = inst, tx = tx, ty = ty, title = title }
-  job = coroutine.create(function() return NS.Nav.Find(inst, px, py, tx, ty) end)
-  Tr.status = "Planning a way to " .. (title or "your destination") .. "..."
+-- Down in Undercity (or going there), the floors' own data plans the way (Layers.lua); everywhere else the outdoor ground
+local function Plan(inst, px, py, tx, ty, m)
+  local Ly = NS.Layers
+  if Ly then
+    local pts, why = Ly.Find(inst, px, py, tx, ty, m)
+    if pts or why ~= "skip" then return pts, why end
+  end
+  return NS.Nav.Find(inst, px, py, tx, ty)
+end
+
+local function Start(inst, px, py, tx, ty, title, m, why)
+  plan = { inst = inst, tx = tx, ty = ty, title = title, m = m, down = NS.Layers and NS.Layers.Token(),
+           from = Dist(px, py, tx, ty), at = Now(), sx = px, sy = py }
+  job = coroutine.create(function() return Plan(inst, px, py, tx, ty, m) end)
+  Tr.status = (why and ("Re-planning (" .. why .. ") to ") or "Planning a way to ") .. (title or "your destination") .. "..."
 end
 
 local function Finish(ok, pts, info)
@@ -177,16 +200,17 @@ local function Finish(ok, pts, info)
   if ok and pts then
     path = pts
     plan.straight = false
-    local len = 0
+    local len, notes = 0, {}
     for i = 1, #pts - 1 do len = len + Dist(pts[i][1], pts[i][2], pts[i + 1][1], pts[i + 1][2]) end
-    Tr.status = string.format("Trail to %s: %d yards, %d turn%s around the terrain.", plan.title or "your destination",
-      floor(len + 0.5), #pts - 2, #pts == 3 and "" or "s")
+    for i = 1, #pts do if pts[i].note then notes[#notes + 1] = pts[i].note end end
+    Tr.status = string.format("Trail to %s: %d yards, %d turn%s around the terrain%s.", plan.title or "your destination",
+      floor(len + 0.5), #pts - 2, #pts == 3 and "" or "s", #notes > 0 and (" (" .. table.concat(notes, ", then ") .. ")") or "")
   else
     -- no way found (or an error): a plain straight line, drawn gray
     local hbd = NS.HBD()
     local px, py
     if hbd then px, py = hbd:GetPlayerWorldPosition() end -- (not `hbd and ...`: that keeps only one value)
-    path = { { px or plan.tx, py or plan.ty, false }, { plan.tx, plan.ty, false } }
+    path = { { px or plan.tx, py or plan.ty, false }, { plan.tx, plan.ty, false }, gray = true }
     plan.straight = true
     Tr.status = "No walkable way found to " .. (plan.title or "your destination") .. " (" .. tostring(info or pts) .. "): straight line shown."
   end
@@ -197,6 +221,11 @@ end
 
 local function Tick()
   if not Enabled() then if path or job then Tr.Clear("Off (/sun trail on)") end return end
+  -- Shortest Path Forever is guiding (Whose arrow): its own lines show the way, so ours step aside
+  if NS.Arrow and NS.Arrow.Mode() == "spf" then
+    if path or job then Tr.Clear("Shortest Path Forever is guiding the way (/sun arrow own for Sunstone's).") end
+    return
+  end
   local hbd = NS.HBD()
   if not (hbd and NS.Nav and NS.NAV) then return end
   local px, py, inst = hbd:GetPlayerWorldPosition()
@@ -216,19 +245,39 @@ local function Tick()
       Tr.status = "No ground data for this land: a straight line to " .. (title or "your destination") .. "."
     end
     if Dist(px, py, tx, ty) < ARRIVED then Tr.Clear("You're there.") return end
-    path = { { px, py, false }, { tx, ty, false } }
+    path = { { px, py, false }, { tx, ty, false }, gray = true }
     Draw(px, py, inst)
     return
   end
-  if Dist(px, py, tx, ty) < ARRIVED then if path or job then Tr.Clear("You're there.") end return end
-  local same = plan and plan.inst == inst and Dist(plan.tx, plan.ty, tx, ty) < 3
+  local level = not NS.Layers or NS.Layers.SameLevel(inst, px, py, tx, ty, m) -- (right over it, a floor apart, isn't there)
+  local away = Dist(px, py, tx, ty)
+  if level and away < ARRIVED then if path or job then Tr.Clear("You're there.") end return end
+  local same = plan and plan.inst == inst and Dist(plan.tx, plan.ty, tx, ty) < 3 and plan.down == (NS.Layers and NS.Layers.Token())
   if not same then
-    Start(inst, px, py, tx, ty, title)
+    -- a destination that keeps moving: one new plan every MIN_GAP seconds, the old line staying up meanwhile
+    if job and plan and plan.inst == inst and Now() - plan.at < MIN_GAP then
+      if Leads(plan.tx, plan.ty) then Draw(px, py, inst) end
+      return
+    end
+    local moved = plan and plan.inst == inst and plan.down == (NS.Layers and NS.Layers.Token()) and Dist(plan.tx, plan.ty, tx, ty) < 60
+    Start(inst, px, py, tx, ty, title, m, moved and "the destination moved" or nil)
+    if moved and path then Draw(px, py, inst) end
     return
   end
-  if job then return end
+  if job then
+    if Leads(tx, ty) then Draw(px, py, inst) end -- the old line until the new one's ready
+    return
+  end
   local off = Draw(px, py, inst)
-  if off and off > OFF_PATH then Start(inst, px, py, tx, ty, title) end
+  local since = Now() - plan.at
+  if since < MIN_GAP then return end
+  if off and off > OFF_PATH then
+    Start(inst, px, py, tx, ty, title, m, "you left the line")
+  elseif plan.straight and since > RETRY_SECS and (away < plan.from * 0.75 or Dist(px, py, plan.sx, plan.sy) > RETRY_MOVED) then
+    Start(inst, px, py, tx, ty, title, m, "trying again from here") -- nearer now: a way may be found
+  elseif plan.from > FAR and away < CLOSE then
+    Start(inst, px, py, tx, ty, title, m, "closer now") -- from here, with what you've walked since
+  end
 end
 
 -- planning runs a few milliseconds per frame until it's done

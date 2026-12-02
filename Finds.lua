@@ -222,6 +222,7 @@ function Fi.OnLoot()
                 if where == "obj" then e.at = e.at or {}; AddCell(e.at) end
               end
               if id then AddItem(e.i, id, qty) end
+              if where == "obj" and id and NS.Gather then NS.Gather.Seen(id) end -- a herb or vein you gathered (Gather.lua)
             end
           end
           if id and (not looted[guid .. id]) and Special(id) then

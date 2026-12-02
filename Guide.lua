@@ -10,6 +10,7 @@ local I = "Interface\\Icons\\"
 
 Gd.MODES = {
   { "now", "What now?", "For your character, right now" },
+  { "near", "Nearby", "The nearest services, and how far they walk" },
   { "retail", "From Retail", "What's different here" },
   { "camp", "Campsite", "Campfire, bedroll and camp objects" },
   { "systems", "Forever's systems", "Legacy, campsites and more" },
@@ -533,7 +534,15 @@ end
 local function Settings()
   local rows, last = {}, nil
   for _, s in ipairs(NS.settings) do
-    if s.group ~= last then rows[#rows + 1] = { h = s.group } last = s.group end
+    if s.group ~= last then
+      rows[#rows + 1] = { h = s.group }
+      last = s.group
+      if s.group == "On the world map" and NS.MapPins and NS.MapPins.Page then
+        rows[#rows + 1] = { t = "Map markers", d = "Trainers of each profession and class, where each herb and vein grows, your stars, "
+                              .. "and the pins you've hidden: each on or off (/sun pins).", tex = "Interface\\Icons\\INV_Misc_Map_01",
+                            key = "setmarkers", page = NS.MapPins.Page }
+      end
+    end
     local ok, v = pcall(s.get)
     if ok then
       local label = type(v) == "string" and v or (v and "On" or "Off")
@@ -549,6 +558,7 @@ function Gd.Rows()
   if m == "set" then return Settings() end
   if m == "share" and NS.Share then return NS.Share.Rows() end
   if m == "camp" then return Campsite() end
+  if m == "near" and NS.Nearby then return NS.Nearby.Rows() end
   if m == "retail" then return Retail() elseif m == "systems" then return Systems() elseif m == "who" then return Who() elseif m == "stats" then return Stats() end
   return Gd.Now()
 end

@@ -27,8 +27,18 @@ function Ar.Opts()
   return db.arrow
 end
 
+-- Shortest Path Forever's public API, when it's loaded: it plans the whole way (walking maps with every floor, flights,
+-- boats, Hearthstone) and guides it; Sunstone hands it the place and steps aside
+function Ar.SPF()
+  local s = rawget(_G, "ShortestPathForever")
+  local api = type(s) == "table" and s.API
+  return type(api) == "table" and type(api.Navigate) == "function" and type(api.Cancel) == "function" and api or nil
+end
+
 function Ar.Mode()
-  return TomTom and Ar.Opts().mode == "tomtom" and "tomtom" or "own"
+  local mode = Ar.Opts().mode
+  if Ar.SPF() and (mode == "spf" or (mode ~= "tomtom" and not Ar.Opts().picked)) then return "spf" end -- (better at it: first choice when there)
+  return TomTom and mode == "tomtom" and "tomtom" or "own"
 end
 
 -- What the arrow points at: your body while you're a ghost, then a place you picked, then the route's next stop
@@ -56,6 +66,32 @@ local function TomTomSync()
   tt = TomTom:AddWaypoint(t.m, t.x, t.y, { title = "Sunstone: " .. (t.title or "?"), persistent = false, minimap = true, world = true,
                                            crazy = not t.hidden, cleardistance = 0, silent = true, from = "Sunstone" })
   ttKey = key
+end
+
+-- Shortest Path mode: the place goes to it whenever it changes (it won't take one in combat: then right after)
+local spfKey, spfWait
+local SPFSync
+SPFSync = function()
+  local api = Ar.SPF()
+  if not api then spfKey = nil return end
+  local t = Ar.Mode() == "spf" and Ar.Current() or nil
+  local key = Key(t)
+  if key == spfKey then return end
+  if not t then
+    if spfKey then pcall(api.Cancel, "Sunstone") end
+    spfKey = nil
+    return
+  end
+  if InCombatLockdown and InCombatLockdown() then
+    if not spfWait then
+      spfWait = CreateFrame("Frame")
+      spfWait:SetScript("OnEvent", function(self) self:UnregisterEvent("PLAYER_REGEN_ENABLED"); NS.Safe("arrow", SPFSync) end)
+    end
+    spfWait:RegisterEvent("PLAYER_REGEN_ENABLED")
+    return
+  end
+  local ok, accepted = pcall(api.Navigate, "Sunstone", t.m, t.x, t.y, t.title or "Sunstone")
+  if ok and accepted then spfKey = key end
 end
 
 local function Pin(size)
@@ -110,6 +146,7 @@ end
 
 local function Changed()
   NS.Safe("arrow", TomTomSync)
+  NS.Safe("arrow", SPFSync)
   NS.Safe("arrow", DrawPins)
   Ar.hop, Ar.hopAt, Ar.hopRaw = nil, nil, nil
   NS.Safe("arrow", Ar.Update, true)
@@ -157,6 +194,8 @@ local function Aim(t)
   local T = NS.Travel
   local here = T and T.Here and T.Here()
   if not (here and T.NextHop) or here.m == t.m or (T.Canon and T.Canon(here.m) == T.Canon(t.m)) then return t end
+  -- between Undercity and the ground above it, the trail plans the way itself, elevators and all (Layers.lua)
+  if NS.Layers and NS.Layers.Linked(here.m, t.m) then return t end
   -- re-aimed on a zone change, and on going past (or back out of) a long crossing like a tunnel
   local raw = Ar.hopRaw
   local base = raw and (raw.through or raw)
@@ -169,6 +208,11 @@ local function Aim(t)
     if wx then ok, hop = pcall(T.NextHop, here, { m = t.m, x = t.x * 100, y = t.y * 100, wx = wx, wy = wy, inst = inst }) end
     Ar.hopRaw = ok and hop or nil
     Ar.hop = ok and hop and { m = hop.m, x = hop.x / 100, y = hop.y / 100, title = hop.label .. ", then " .. (t.title or "?") } or nil
+    -- leaving Undercity for further off: its crossing is up in the ruins, so aim at the ruins, not the floor under them
+    if Ar.hop and NS.Layers then
+      local m2, x2, y2 = NS.Layers.Up(here.m, Ar.hop.m, Ar.hop.x, Ar.hop.y)
+      if m2 then Ar.hop.m, Ar.hop.x, Ar.hop.y = m2, x2, y2 end
+    end
   end
   return Ar.hop or t
 end
@@ -196,11 +240,15 @@ function Ar.Read()
   if pinst ~= tinst then return nil, "elsewhere", title end
   local straight = sqrt((tx - px) ^ 2 + (ty - py) ^ 2)
   local dist, ax, ay = straight, tx, ty
+  local level = not NS.Layers or NS.Layers.SameLevel(pinst, px, py, tx, ty, m) -- (a floor above or below isn't close)
+  local note
   local Tr = NS.Trail
-  if Tr and Tr.Ahead and straight > AHEAD * 0.7 then
-    local qx, qy, left = Tr.Ahead(px, py, AHEAD, tx, ty)
+  if Tr and Tr.Ahead and (straight > AHEAD * 0.7 or not level) then
+    local qx, qy, left, n, nAt = Tr.Ahead(px, py, AHEAD, tx, ty)
     if qx then ax, ay, dist = qx, qy, max(left, straight) end
+    if n and nAt and nAt < 150 then note = n .. (nAt > 15 and string.format(" in %d yards", floor(nAt + 0.5)) or " here") end
   end
+  if not level then straight = max(straight, ARRIVED + 1) end
   -- HereBeDragons' x runs west and y runs north; facing 0 is north and turns to the left as it grows
   local facing = GetPlayerFacing and Plain(GetPlayerFacing())
   local angle
@@ -209,7 +257,7 @@ function Ar.Read()
     angle = (angle + PI) % TWO_PI - PI
   end
   local speed = GetUnitSpeed and Plain(GetUnitSpeed("player")) or 0
-  return { angle = angle, dist = dist, straight = straight, secs = speed > 0.5 and dist / speed or nil, title = title }
+  return { angle = angle, dist = dist, straight = straight, secs = speed > 0.5 and dist / speed or nil, title = title, note = note }
 end
 
 ---------------------------------------------------------------------------
@@ -335,6 +383,7 @@ function Ar.Update()
     local s = floor(r.secs + 0.5)
     left = left .. string.format("  %d:%02d", floor(s / 60), s % 60)
   end
+  if r.note then left = left .. "\n" .. r.note:gsub("^%l", string.upper) end
   Text(r.title or "", left)
 end
 
@@ -389,13 +438,15 @@ function Ar.Way(rest)
 end
 
 function Ar.SetMode(mode)
-  Ar.Opts().mode = mode
+  local o = Ar.Opts()
+  if o.mode == "spf" and mode ~= "spf" and Ar.SPF() then pcall(Ar.SPF().Cancel, "Sunstone") end
+  o.mode, o.picked = mode, true
   pinKey = "?"
   Changed()
 end
 
 NS.Command("way", "[zone] x y [name] - point the arrow there (clear: back to the route)", Ar.Way)
-NS.Command("arrow", "[on|off|lock|unlock|reset|tomtom|own] - the arrow (off: the route stays on the map and minimap)", function(rest)
+NS.Command("arrow", "[on|off|lock|unlock|reset|tomtom|path|own] - the arrow (off: the route stays on the map and minimap)", function(rest)
   rest = (rest or ""):lower()
   local o = Ar.Opts()
   if rest == "lock" or rest == "unlock" then
@@ -413,6 +464,10 @@ NS.Command("arrow", "[on|off|lock|unlock|reset|tomtom|own] - the arrow (off: the
     if not TomTom then NS.Print("TomTom isn't loaded.") return end
     Ar.SetMode("tomtom")
     NS.Print("TomTom's arrow points the way now. /sun arrow own brings Sunstone's back.")
+  elseif rest == "path" or rest == "spf" then
+    if not Ar.SPF() then NS.Print("Shortest Path Forever isn't loaded.") return end
+    Ar.SetMode("spf")
+    NS.Print("Shortest Path Forever guides the way now (Sunstone gives it each place). /sun arrow own brings Sunstone's back.")
   elseif rest == "own" then
     Ar.SetMode("own")
     NS.Print("Sunstone's own arrow points the way.")
@@ -423,9 +478,14 @@ NS.Command("arrow", "[on|off|lock|unlock|reset|tomtom|own] - the arrow (off: the
   end
 end)
 
-NS.Setting("The arrow", "Whose arrow", "Sunstone's own, or TomTom's when that's loaded.", function()
-  return Ar.Mode() == "tomtom" and "TomTom" or "Sunstone"
-end, function() Ar.SetMode(Ar.Mode() == "own" and TomTom and "tomtom" or "own") end)
+NS.Setting("The arrow", "Whose arrow", "Sunstone's own; or, when they're loaded, TomTom's, or Shortest Path Forever's (it plans and guides the whole way: Sunstone gives it each place).", function()
+  local m = Ar.Mode()
+  return m == "tomtom" and "TomTom" or m == "spf" and "Shortest Path" or "Sunstone"
+end, function()
+  local m = Ar.Mode()
+  local nxt = m == "own" and (TomTom and "tomtom" or Ar.SPF() and "spf") or m == "tomtom" and Ar.SPF() and "spf" or "own"
+  Ar.SetMode(nxt or "own")
+end)
 NS.Setting("The arrow", "Show it for the route", "Off: the route stays on the map and minimap.", function() return NS.cdb.route.arrow ~= false end,
            function(v) NS.Route.SetArrowShown(v) end)
 NS.Setting("The arrow", "Locked in place", "Unlocked, drag it anywhere; Ctrl + wheel over it changes its size.", function() return Ar.Opts().locked == true end,
@@ -436,6 +496,15 @@ function Ar:Init()
   NS.On("PLAYER_ENTERING_WORLD", function()
     pinKey = "?"
     NS.Debounce("arrow", 2, Changed)
+  end)
+  -- Shortest Path Forever just installed: it guides from now on, and chat says how to change that (once)
+  C_Timer.After(8, function()
+    local o = Ar.Opts()
+    if Ar.SPF() and Ar.Mode() == "spf" and not o.picked and not o.spfHinted then
+      o.spfHinted = true
+      NS.Print("Shortest Path Forever is loaded, so it guides the way now: Sunstone gives it each stop and each place you pick. "
+        .. "/sun arrow own brings Sunstone's own arrow and trail back (Guide, Settings, Whose arrow).")
+    end
   end)
   -- /way too, unless TomTom already answers it
   C_Timer.After(3, function()
