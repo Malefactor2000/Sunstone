@@ -9,6 +9,13 @@ local F = NS.Module("Factions")
 NS.Factions2 = F
 local E = NS.Engine
 
+-- what a quartermaster's item leads to, when the item's name doesn't say (Wowhead's Forever pages for the quests, Dec 2026)
+local SIGNS = "a sign of your choice: Alchemy, Blacksmithing, Enchanting, Engineering, Leatherworking or Tailoring"
+local ITEM_NOTE = {
+  [270888] = "Starts a chain for a toy: Sign Me Up! (take the form to Elaine Compton, Redridge Mountains), then Rotgath Stonebeard by the Great Forge in Ironforge, then A Quick Craft (25 Mithril Bar, 15 Heavy Leather, 5 Goldthorn). It pays the Dwarven Tradeskill Signpost, which shows a sign for a profession you know, and " .. SIGNS .. ".",
+  [270887] = "Starts a chain for a toy: Sign Me Up! (take the form to Jornah, The Barrens), then Karolek in the Kodohide Leatherworkers shop in Orgrimmar, then A Quick Craft (30 Heavy Leather, 12 Mithril Bar, 5 Goldthorn). It pays the Orcish Tradeskill Signpost, which shows a sign for a profession you know, and " .. SIGNS .. ".",
+}
+
 F.MODES = {
   { "rep", "Reputation", "Who sells you gear and recipes for standing with them" },
   { "books", "Library Books", "Books to find around the world; 10, 20 and 25 of them pay" },
@@ -85,7 +92,8 @@ local function FactionPage(f)
           local bits = { it[4] == "gear" and "Gear" or it[4] == "recipe" and "Recipe" or "Item" }
           if type(req) == "number" and req > 1 then bits[#bits + 1] = "level " .. req .. (req > level and " (not yet)" or "") end
           if price then bits[#bits + 1] = NS.Money(price) end
-          rows[#rows + 1] = { t = it[2], i = it[1], d = table.concat(bits, ", "), dim = not (st and st >= standing) or nil }
+          local note = ITEM_NOTE[it[1]]
+          rows[#rows + 1] = { t = it[2], i = it[1], d = table.concat(bits, ", ") .. (note and ("\n" .. note) or ""), dim = not (st and st >= standing) or nil }
         end
       end
     end

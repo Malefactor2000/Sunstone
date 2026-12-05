@@ -17,7 +17,7 @@ local TABS = { -- key, name, icon (game icons, so you can see at a glance which 
   { "grind", "Grind", I .. "INV_Sword_04" }, { "gold", "Gold", I .. "INV_Misc_Coin_01" },
   { "prof", "Professions", I .. "Trade_BlackSmithing" }, { "factions", "Factions", I .. "INV_Jewelry_Ring_03" },
   { "dungeons", "Dungeons", I .. "INV_Misc_Key_10" }, { "party", "Party", I .. "Spell_Holy_PrayerOfHealing02" },
-  { "collect", "Pets & Mounts", I .. "INV_Box_PetCarrier_01" },
+  { "collect", "Collections", I .. "INV_Box_PetCarrier_01" },
   { "class", "Class", I .. "INV_Misc_Book_09" }, { "talents", "Talents", I .. "INV_Misc_Book_11" },
   { "quests", "Quests", I .. "INV_Misc_Note_01" },
 }
@@ -373,7 +373,7 @@ function W.Mark(row)
     return
   end
   if NS.MapPins and NS.MapPins.Look then NS.MapPins.Look(row.m, row.x, row.y, row.t, row.d and row.d:match("^[^\n]*")) end
-  if NS.Atlas and NS.Atlas.On and NS.Atlas.On() and NS.Atlas.Look and NS.Atlas.Look(row.m, row.x, row.y) then return end
+  if NS.Atlas and NS.Atlas.Allowed and NS.Atlas.Allowed(row.m) and NS.Atlas.Look and NS.Atlas.Look(row.m, row.x, row.y) then return end
   -- the game's own map, on that zone (the smooth map is off)
   if InCombatLockdown and InCombatLockdown() then NS.Print("the game doesn't let addons open the map in combat: press M.") return end
   if WorldMapFrame and not WorldMapFrame:IsShown() and ToggleWorldMap then pcall(ToggleWorldMap) end
@@ -1360,7 +1360,7 @@ local function Build()
   frame.guideFind = FindBox(BARS.guide, NS.Guide, "Search this page")
   frame.dunFind = FindBox(BARS.dungeons, NS.Dungeons, "Dungeon, boss, item or zone")
   frame.colFind = FindBox(BARS.collect, NS.Collect, "Name, zone, vendor or \"new\"")
-  -- Pets & Mounts: all, the missing ones, the ones you have
+  -- Collections: all, the missing ones, the ones you have
   frame.colShow = {}
   local cx
   for _, m in ipairs(NS.Collect.SHOW) do

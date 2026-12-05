@@ -55,14 +55,38 @@ end
 -- the last stretch walked, with the zone of each spot: walking from one zone into another, Travel learns the way through
 -- that crossing (a tunnel, a winding pass) so the arrow and the route line follow it next time, for all your characters
 local recent = {}
+-- Only a zone (or a map inside one) says where you are. Between zones the game can name just the continent (Kalimdor):
+-- those spots still count as the zone you came from, so the walk on into the next zone is learned as one crossing.
+local function ZoneOf(hbd, m)
+  local d = m and type(hbd.mapData) == "table" and hbd.mapData[m]
+  local t = type(d) == "table" and d.mapType
+  if not t and m and C_Map and C_Map.GetMapInfo then local i = C_Map.GetMapInfo(m); t = i and i.mapType end
+  return (type(t) == "number" and t >= 3) and m or nil
+end
+Tk.ZoneOf = ZoneOf
+-- the last few zone changes and what came of them, kept in your own saved settings (to see why a way wasn't learned)
+local function Log(e)
+  if not NS.db then return end
+  local l = type(NS.db.xlog) == "table" and NS.db.xlog or {}
+  NS.db.xlog = l
+  e.t = time and time() or 0
+  l[#l + 1] = e
+  while #l > 25 do table.remove(l, 1) end
+end
 local function Learn(hbd, inst, x, y)
-  local _, _, m = hbd:GetPlayerZonePosition()
+  local _, _, raw = hbd:GetPlayerZonePosition()
+  local m = ZoneOf(hbd, raw)
   local p = recent[#recent]
   if p and (p.i ~= inst or (x - p.x) ^ 2 + (y - p.y) ^ 2 > BREAK * BREAK) then recent, p = {}, nil end
-  recent[#recent + 1] = { i = inst, x = x, y = y, m = m }
+  if not m and p and p.m then
+    m = p.m
+    if not p.carried then Log({ f = p.m, raw = raw, x = floor(x), y = floor(y), why = "between zones" }) end
+  end
+  recent[#recent + 1] = { i = inst, x = x, y = y, m = m, carried = (m ~= nil and m ~= raw) or nil }
   if #recent > 250 then table.remove(recent, 1) end
   if p and m and p.m and m ~= p.m and NS.Travel and NS.Travel.LearnCrossing then
-    NS.Safe("learning a crossing", NS.Travel.LearnCrossing, p.m, m, inst, recent)
+    local ok, why = NS.Safe("learning a crossing", NS.Travel.LearnCrossing, p.m, m, inst, recent)
+    Log({ f = p.m, to = m, x = floor(x), y = floor(y), ok = ok and true or false, why = why })
   end
 end
 

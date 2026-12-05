@@ -49,6 +49,36 @@ function P.Known(r)
     local ok, info = pcall(C_TradeSkillUI.GetRecipeInfo, r.s)
     if ok and type(info) == "table" and info.learned == true then return true end
   end
+  local seen = NS.cdb and type(NS.cdb.recipesSeen) == "table" and NS.cdb.recipesSeen
+  if seen and r.n then
+    for _, names in pairs(seen) do if type(names) == "table" and names[r.n] then return true end end
+  end
+end
+
+-- What your profession windows list is what you know: kept by name for this character whenever one is open, in case the spell check
+-- above doesn't cover recipes on this client. Added to, never cleared (a filter or a folded heading only hides some for a while).
+function P.SeenWindow()
+  if not NS.cdb then return end
+  local function Keep(prof, n, info)
+    if type(prof) ~= "string" or prof == "" or prof == "UNKNOWN" or type(n) ~= "number" then return end
+    NS.cdb.recipesSeen = type(NS.cdb.recipesSeen) == "table" and NS.cdb.recipesSeen or {}
+    local names = type(NS.cdb.recipesSeen[prof]) == "table" and NS.cdb.recipesSeen[prof] or {}
+    for i = 1, n do
+      local name, kind = info(i)
+      if type(name) == "string" and name ~= "" and kind ~= "header" then names[name] = true end
+    end
+    if next(names) then NS.cdb.recipesSeen[prof] = names end
+  end
+  if GetTradeSkillLine and GetNumTradeSkills and GetTradeSkillInfo then Keep(GetTradeSkillLine(), GetNumTradeSkills(), GetTradeSkillInfo) end
+  if GetCraftDisplaySkillLine and GetNumCrafts and GetCraftInfo then
+    Keep(GetCraftDisplaySkillLine(), GetNumCrafts(), function(i) local name, _, kind = GetCraftInfo(i) return name, kind end)
+  end
+end
+
+function P:Init()
+  for _, ev in ipairs({ "TRADE_SKILL_SHOW", "TRADE_SKILL_UPDATE", "CRAFT_SHOW", "CRAFT_UPDATE" }) do
+    NS.On(ev, function() NS.Debounce("recipes seen", 0.5, function() NS.Safe("recipes seen", P.SeenWindow) end) end)
+  end
 end
 
 -- what a recipe is worth for skill right now: "orange" ... "gray", or nil when you can't make it yet
@@ -125,6 +155,8 @@ function P.RecipePage(r)
     local s = src[k]
     rows[#rows + 1] = E.At({ t = s.label, d = s.d, i = k == 1 and r.ri or nil, still = s.still }, s.place)
   end
+  local said = not P.Known(r) and E.Report and E.Report(r.ri)
+  if said then rows[#rows + 1] = { t = "What players say", d = said, still = true } end
   rows[#rows + 1] = { h = "Materials" }
   for k = 1, #r.r, 2 do
     local id, n = r.r[k], r.r[k + 1]

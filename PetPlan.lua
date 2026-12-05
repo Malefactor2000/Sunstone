@@ -744,6 +744,7 @@ function PP.Rows(rows)
       if b[5] == m and b[6] then pins[#pins + 1] = { m = m, x = b[6] / 100, y = b[7] / 100, t = b[2], n = 1, state = "next", d = "Level " .. tostring(b[3]) } end
       rows[#rows + 1] = { zmap = { m = m, name = b[4], pins = pins, title = b[2] } }
       rows[#rows + 1] = { t = b[2], d = "Level " .. tostring(b[3]) .. (b.elite and ", elite" or "") .. (b.rare and ", rare: not always there" or "") .. "  ·  " .. tostring(b[4])
+                          .. (b.keeps and ("\n" .. b.keeps .. ".") or "")
                           .. (b.own and "\nNoted when you targeted it; not on the lists of beasts known to be tameable." or ""), face = b[1], tex = Icon(f.icon),
                           m = b[5], x = b[6] and b[6] / 100, y = b[7] and b[7] / 100 }
     else
@@ -770,7 +771,8 @@ function PP.Rows(rows)
     end
   end
   table.sort(near, function(x, y) if x.gap ~= y.gap then return x.gap < y.gap end return x.b[2] < y.b[2] end)
-  if #near > 0 then rows[#rows + 1] = { h = "More " .. f.n:lower() .. "s, the closest to level " .. L .. " first" } end
+  local many = ({ Fox = "foxes", Wolf = "wolves", ["Bird of Prey"] = "birds of prey" })[f.n] or (f.n:lower() .. "s")
+  if #near > 0 then rows[#rows + 1] = { h = "More " .. many .. ", the closest to level " .. L .. " first" } end
   for k = 1, math.min(8, #near) do
     local b = near[k].b
     local kn = {}

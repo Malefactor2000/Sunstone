@@ -659,7 +659,9 @@ local function Candidates(points, here)
   end
   local has = false
   for _, c in ipairs(out) do if c == nearest then has = true end end
-  if not has then out[#out + 1] = nearest end
+  -- the nearest camp too, however small, but not a lone stray where there are real camps (one Hippogryph Youth on record in
+  -- Shen'dar Village sent the route into the village, the youths being in camps of a dozen and more out west)
+  if not has and nearest.n >= math.min(3, maxN) then out[#out + 1] = nearest end
   return out
 end
 

@@ -147,7 +147,7 @@ function Pl.Way(m, x, y, name) -- x, y: 0 to 1
   end
   if WorldMapFrame and not WorldMapFrame:IsShown() and ToggleWorldMap then pcall(ToggleWorldMap) end
   local shown
-  if NS.Atlas and NS.Atlas.On() and NS.Atlas.FitTo then shown = NS.Safe("smooth map", NS.Atlas.FitTo, m, x, y) end
+  if NS.Atlas and NS.Atlas.Allowed and NS.Atlas.Allowed(m) and NS.Atlas.FitTo then shown = NS.Safe("smooth map", NS.Atlas.FitTo, m, x, y) end
   if not shown and WorldMapFrame and WorldMapFrame.SetMapID then pcall(WorldMapFrame.SetMapID, WorldMapFrame, m) end
   if V then NS.Safe("map line", V.DrawRoute) end
   NS.Print("the way to " .. name .. " is drawn on the world map. Re-plan on the Route tab goes back to your quests.")
@@ -162,7 +162,7 @@ end
 local all
 local GROUPS = { -- kind, heading, how many are shown
   { "class", "Classes", 3 }, { "prof", "Professions", 3 }, { "faction", "Factions", 4 }, { "dungeon", "Dungeons and raids", 4 }, { "boss", "Bosses", 4 },
-  { "item", "Items", 8 }, { "npc", "Creatures and people", 6 }, { "pet", "Companion pets", 4 }, { "mount", "Mounts", 4 }, { "beast", "Hunter pets", 4 }, { "recipe", "Recipes", 5 },
+  { "item", "Items", 8 }, { "npc", "Creatures and people", 6 }, { "pet", "Companion pets", 4 }, { "mount", "Mounts", 4 }, { "toy", "Toys", 4 }, { "beast", "Hunter pets", 4 }, { "recipe", "Recipes", 5 },
   { "set", "Item sets", 3 }, { "enchant", "Enchants", 3 }, { "spell", "Spells", 4 }, { "object", "Things in the world", 4 }, { "book", "Library Books", 4 },
   { "guide", "In the Guide", 4 }, { "setting", "Settings", 4 }, { "tab", "In Sunstone", 4 },
 }
@@ -234,8 +234,10 @@ local function BuildAll()
     if ok and type(n) == "string" and r then Add("item", n, { id = id }) end
   end
   local S = List(_G.SunstoneCollect)
+  -- both sides' (the Collections tab keeps to yours; here the other side's are marked "Alliance only" / "Horde only")
   for _, e in ipairs(List(S.pets)) do Add("pet", e.n, { e = e }) end
   for _, e in ipairs(List(S.mounts)) do Add("mount", e.n, { e = e }) end
+  for _, e in ipairs(List(S.toys)) do Add("toy", e.n, { e = e }) end
   local P = List(_G.SunstonePets)
   for _, f in ipairs(List(P.families)) do
     Add("beast", f.n .. " (family)", { fam = f.n, d = "Hunter pet family" })
@@ -305,8 +307,11 @@ local function RowOf(e)
     if p then row.actLabel, row.act = "Show the way", function() Pl.Way(p.m, p.x, p.y, e.name) end end
     if k == "npc" and e.id > 0 and NS.Farm and NS.Farm.CreaturePage and E.Huntable(e.id) then row.page = function() return NS.Farm.CreaturePage(e.id) end end
     return row
-  elseif k == "pet" or k == "mount" then
-    return { t = e.name, i = e.e.id, d = k == "pet" and "Companion pet" or "Mount", key = key, page = function() return NS.Collect.Page(e.e, k == "mount") end }
+  elseif k == "pet" or k == "mount" or k == "toy" then
+    local C = NS.Collect
+    local theirs = C and C.ForMe and not C.ForMe(e.e) -- the other side's: still found, marked, and greyed
+    return { t = e.name, i = e.e.id, d = (k == "pet" and "Companion pet" or k == "toy" and "Toy" or "Mount") .. (theirs and ("  ·  " .. C.Faction(e.e) .. " only") or ""), key = key, dim = theirs or nil,
+             page = function() return NS.Collect.Page(e.e, k == "mount", k == "toy") end }
   elseif k == "beast" then
     return { t = e.name, d = e.d, tex = I .. "Ability_Hunter_BeastCall", key = key, still = true, actLabel = "Open", act = function()
       if e.npc then NS.PetPlan.Open(e.npc) else if e.fam then NS.PetPlan.PickFamily(e.fam) end NS.PetPlan.Open() end

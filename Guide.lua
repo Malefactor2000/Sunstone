@@ -422,7 +422,7 @@ local function Features(rows)
   Open("Library Books", "Books around the world; 10, 20 and 25 of them pay", "INV_Misc_Book_09", "factions", "factionMode", "books")
   Open("Honor and ranks", "PvP gear and ranks", "INV_BannerPVP_02", "factions", "factionMode", "honor")
   Open("New dungeons and raids", "Marked new in the list", "INV_Misc_Head_Dragon_01", "dungeons")
-  Open("Companion pets and mounts", "What you have, what's missing, and what nobody has found yet", "INV_Box_PetCarrier_01", "collect")
+  Open("Companion pets, mounts and toys", "What you have, what's missing, and what nobody has found yet", "INV_Box_PetCarrier_01", "collect")
   if #rows == n0 + 1 then table.remove(rows) end
 end
 

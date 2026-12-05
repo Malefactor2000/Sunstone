@@ -1,8 +1,10 @@
 -- Sunstone: walking routes around the terrain, for the minimap trail.
 -- Ground data: NavData.lua, built from the game's own map tiles by tools/terrain/build_nav.py. Each 8.33-yard
 -- cell is 0 = open ground, 1 = deep water (you can swim it, but routes avoid it), 2 = blocked (too steep,
--- magma, slime, or no ground at all). Places you've walked (Paths.lua, and Well Trodden's learned paths) always count as open,
--- which covers ramps, bridges and gates the slope check gets wrong.
+-- magma, slime, or no ground at all). Moves between neighbouring cells can be blocked too, by what stands on the ground
+-- (`edges`: buildings' walls, trees, rocks, fences, from the game's own collision shapes: tools/terrain/build_obstacles.py),
+-- so a way goes round a building or through its door, and between the trees. Places you've walked (Paths.lua, and Well
+-- Trodden's learned paths) always count as open, which covers ramps, bridges and gates the data gets wrong.
 -- Positions are HereBeDragons world coordinates (x, y): x = the game's west axis, y = its north axis.
 -- Information only: this draws a line to follow. It never moves the character.
 
@@ -76,6 +78,52 @@ local function State(inst, gx, gy)
 end
 N.State = State
 
+-- What stands in the way between neighbouring cells: per tile, { [cell] = bits } (1 = to the next row, 2 = next column,
+-- 4 = both, 8 = next row and the column before), read from the data the first time a tile is needed; false = nothing.
+local edgeTiles = {}
+local function EdgeBits(inst, gx, gy)
+  if gx < 0 or gy < 0 or gx > 4095 or gy > 4095 then return 0 end
+  local m = edgeTiles[inst]
+  if not m then m = {}; edgeTiles[inst] = m end
+  local key = floor(gx / 64) * 64 + floor(gy / 64)
+  local t = m[key]
+  if t == nil then
+    local d = NS.NAV.maps[inst]
+    local s = d and d.edges and d.edges[key]
+    t = false
+    if type(s) == "string" then
+      t = {}
+      local k = -1
+      for gap, ch in s:gmatch("(%d*)(%u)") do
+        k = k + (tonumber(gap) or 0) + 1
+        t[k] = byte(ch) - 64
+      end
+    end
+    m[key] = t
+  end
+  return t and t[(gx % 64) * 64 + gy % 64] or 0
+end
+local FWD = { [0] = { [1] = 2 }, [1] = { [0] = 1, [1] = 4, [-1] = 8 } }
+-- Is the move from cell (gx, gy) to its neighbour (gx + dx, gy + dy) blocked by something standing there? Not where you've
+-- walked on both sides.
+local function Edge(inst, gx, gy, dx, dy)
+  local f = FWD[dx]
+  local bit = f and f[dy]
+  local ox, oy = gx, gy
+  if not bit then
+    f = FWD[-dx]
+    bit = f and f[-dy]
+    if not bit then return false end
+    ox, oy = gx + dx, gy + dy
+  end
+  local b = EdgeBits(inst, ox, oy)
+  if b == 0 or floor(b / bit) % 2 == 0 then return false end
+  local w = walked[inst]
+  if w and w[gx * 4096 + gy] and w[(gx + dx) * 4096 + gy + dy] then return false end
+  return true
+end
+N.Edge = Edge
+
 -- world (HereBeDragons x, y) <-> cell
 function N.Cell(x, y)
   local nav = NS.NAV
@@ -122,7 +170,7 @@ local function BuildWalked(inst)
 end
 
 function N.Forget()
-  tiles, walked = {}, {}
+  tiles, walked, edgeTiles = {}, {}, {}
 end
 
 -- Re-read the walked paths on the next plan (they grow as you walk).
@@ -160,18 +208,61 @@ end
 local function Clear(inst, ax, ay, bx, by, swim)
   local dx, dy = bx - ax, by - ay
   local n = floor(max(abs(dx), abs(dy)) * 3) + 1
+  local px, py = ax, ay
   for k = 0, n do
     local t = k / n
-    local x, y = ax + 0.5 + dx * t, ay + 0.5 + dy * t
-    local s = State(inst, floor(x), floor(y))
-    if s == 2 or (s == 1 and not swim) then return false end
+    local fx, fy = ax + 0.5 + dx * t, ay + 0.5 + dy * t
+    local cx, cy = floor(fx), floor(fy)
+    -- (exactly on a corner: the line goes corner to corner, a diagonal step, so the next cell decides)
+    if not (k > 0 and k < n and abs(fx - floor(fx + 0.5)) < 1e-6 and abs(fy - floor(fy + 0.5)) < 1e-6) then
+      local s = State(inst, cx, cy)
+      if s == 2 or (s == 1 and not swim) then return false end
+      if cx ~= px or cy ~= py then -- (into the next cell: not through a wall, a trunk or a fence, nor a blocked corner)
+        if Edge(inst, px, py, cx - px, cy - py) then return false end
+        if cx ~= px and cy ~= py and (State(inst, cx, py) == 2 or State(inst, px, cy) == 2) then return false end
+        px, py = cx, cy
+      end
+    end
   end
   return true
 end
 N.Clear = Clear
 
--- The search itself: the goal's cell, the cells' parents, how many were looked at and the cost (in cells); or nil and
--- the reason. `greed` above 1 heads for the goal harder: far fewer cells looked at, a way that may be a little longer.
+-- A spot that things standing on the ground shut in all round (a door or a gap too narrow for the data to see): the
+-- little patch's cells, so the search can ignore its walls and still get out (or in); nil when the way out is open, or
+-- when only the ground itself shuts it in (a ledge: nothing to gain).
+local POCKET = 200
+local function Pocket(inst, gx, gy)
+  local d = NS.NAV.maps[inst]
+  if not (d and d.edges) then return nil end
+  local first = gx * 4096 + gy
+  local seen, q, n, walls = { [first] = true }, { first }, 0, false
+  while n < #q do
+    n = n + 1
+    if n > POCKET then return nil end
+    local k = q[n]
+    local cx, cy = floor(k / 4096), k % 4096
+    for d8 = 1, 8 do
+      local nx, ny = cx + DX[d8], cy + DY[d8]
+      local nk = nx * 4096 + ny
+      if not seen[nk] and State(inst, nx, ny) ~= 2
+        and (d8 <= 4 or (State(inst, cx + DX[d8], cy) ~= 2 and State(inst, cx, cy + DY[d8]) ~= 2)) then
+        if Edge(inst, cx, cy, DX[d8], DY[d8]) then
+          walls = true
+        else
+          seen[nk] = true
+          q[#q + 1] = nk
+        end
+      end
+    end
+  end
+  return walls and seen or nil
+end
+N.Pocket = Pocket
+
+-- The search itself: the goal's cell, the cells' parents, how many were looked at and the cost (in cells); or nil, the
+-- reason, how many were looked at, and the cell it got nearest the goal with the parents (for a way as near as it gets).
+-- `greed` above 1 heads for the goal harder: far fewer cells looked at, a way that may be a little longer.
 local function Search(inst, sx, sy, tx, ty, cap, greed, every)
   if not walked[inst] then BuildWalked(inst) end
   local ax, ay = N.Cell(sx, sy)
@@ -181,6 +272,14 @@ local function Search(inst, sx, sy, tx, ty, cap, greed, every)
   if not ax then return nil, "you're standing somewhere the ground data calls blocked" end
   if not bx then return nil, "the destination is somewhere the ground data calls blocked" end
   local goal = bx * 4096 + by
+  -- shut in at either end: that patch's walls don't count
+  local loose = Pocket(inst, ax, ay)
+  if not (loose and loose[goal]) then
+    local pg = Pocket(inst, bx, by)
+    if pg then
+      if loose then for k in pairs(pg) do loose[k] = true end else loose = pg end
+    end
+  end
   local gs, parent, closed = {}, {}, {}
   local hk, hf, hn = {}, {}, 0
   local function Push(k, f)
@@ -217,21 +316,25 @@ local function Search(inst, sx, sy, tx, ty, cap, greed, every)
   gs[start] = 0
   Push(start, Octile(ax, ay, bx, by))
   local expanded, found = 0, false
+  local best, bestH = start, Octile(ax, ay, bx, by)
   while hn > 0 do
     local k = Pop()
     if k == goal then found = true break end
     if not closed[k] then
       closed[k] = true
       expanded = expanded + 1
-      if expanded > cap then return nil, "too far around to plan", expanded end
-      if expanded % every == 0 then yield() end
       local cx, cy = floor(k / 4096), k % 4096
+      local h = Octile(cx, cy, bx, by)
+      if h < bestH then best, bestH = k, h end
+      if expanded > cap then return nil, "too far around to plan", expanded, best, parent, bestH end
+      if expanded % every == 0 then yield() end
       local g = gs[k]
       for d = 1, 8 do
         local nx, ny = cx + DX[d], cy + DY[d]
         local s = State(inst, nx, ny)
-        if s ~= 2 and (d <= 4 or (State(inst, cx + DX[d], cy) ~= 2 and State(inst, cx, cy + DY[d]) ~= 2)) then
-          local nk = nx * 4096 + ny
+        local nk = nx * 4096 + ny
+        if s ~= 2 and (d <= 4 or (State(inst, cx + DX[d], cy) ~= 2 and State(inst, cx, cy + DY[d]) ~= 2))
+          and (not Edge(inst, cx, cy, DX[d], DY[d]) or (loose and (loose[k] or loose[nk]))) then
           local ng = g + STEP[d] * COST[s]
           if not closed[nk] and (not gs[nk] or ng < gs[nk]) then
             gs[nk] = ng
@@ -242,7 +345,7 @@ local function Search(inst, sx, sy, tx, ty, cap, greed, every)
       end
     end
   end
-  if not found then return nil, "no walkable way found", expanded end
+  if not found then return nil, "no walkable way found", expanded, best, parent, bestH end
   return goal, parent, expanded, gs[goal]
 end
 
@@ -255,11 +358,25 @@ function N.Length(inst, sx, sy, tx, ty, cap)
 end
 
 -- Runs inside a coroutine (it yields now and then). Returns a list of points { x, y, water } from the start
--- to the goal in world coordinates, plus a note; or nil and the reason.
-function N.Find(inst, sx, sy, tx, ty)
+-- to the goal in world coordinates, plus how many cells were looked at; or nil and the reason.
+-- opts (all optional): cap and greed for the search; near = true: when there's no way all the way (a lift, a pass the
+-- ground data calls too steep, or too far round), the way as near as the ground allows, then a straight guess to the
+-- goal (that last point has guess = true, and the list has partial = the reason). Without `near`, that's a failure.
+function N.Find(inst, sx, sy, tx, ty, opts)
   if not N.Has(inst) then return nil, "no ground data for this continent" end
-  local goal, parent, expanded = Search(inst, sx, sy, tx, ty, N.MAX_EXPAND, 1.001, 600)
-  if not goal then return nil, parent end
+  opts = opts or {}
+  local goal, parent, expanded, best, bparent, bestH = Search(inst, sx, sy, tx, ty, opts.cap or N.MAX_EXPAND, opts.greed or 1.001, 600)
+  local partial
+  if not goal then
+    if not (opts.near and best and bparent) then return nil, parent end
+    -- only worth it when it got well on the way (a third nearer, and at least 10 cells)
+    local gx, gy = N.Cell(tx, ty)
+    local sx0, sy0 = N.Cell(sx, sy)
+    local h0 = Octile(sx0, sy0, gx, gy)
+    if bestH > h0 * 0.67 or h0 - bestH < 10 or not bparent[best] then return nil, parent end
+    partial, goal = parent, best
+    parent = bparent
+  end
   -- the cell path, start to goal
   local cells, k = {}, goal
   while k do
@@ -290,6 +407,11 @@ function N.Find(inst, sx, sy, tx, ty)
     if #pts % 50 == 0 then yield() end
   end
   pts[1][1], pts[1][2] = sx, sy
-  pts[#pts][1], pts[#pts][2] = tx, ty
+  if partial then
+    pts[#pts + 1] = { tx, ty, false, guess = true }
+    pts.partial = partial
+  else
+    pts[#pts][1], pts[#pts][2] = tx, ty
+  end
   return pts, expanded
 end

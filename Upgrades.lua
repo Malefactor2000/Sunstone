@@ -53,7 +53,7 @@ local PLAN_SPEC = {
   ["warrior-arms"] = "Arms", ["warrior-fury"] = "Fury", ["warrior-protection"] = "Protection",
   ["paladin-retribution"] = "Retribution", ["paladin-retribution-raid"] = "Retribution", ["paladin-protection"] = "Protection",
   ["paladin-holy"] = "Holy", ["hunter-beastmastery"] = "Beast Mastery", ["hunter-survival-raid"] = "Survival",
-  ["hunter-marksmanship-raid"] = "Marksmanship", ["rogue-combat"] = "Combat", ["rogue-combat-raid"] = "Combat",
+  ["hunter-marksmanship-raid"] = "Marksmanship", ["rogue-combat"] = "Combat", ["rogue-combat-raid"] = "Combat", ["rogue-mutilate-raid"] = "Assassination",
   ["priest-shadow"] = "Shadow", ["priest-shadow-raid"] = "Shadow", ["priest-holy"] = "Holy", ["shaman-enhancement"] = "Enhancement",
   ["shaman-enhancement-raid"] = "Enhancement", ["shaman-restoration"] = "Restoration", ["shaman-tank"] = "Enhancement",
   ["mage-frost"] = "Frost", ["mage-fire-raid"] = "Fire", ["warlock-leveling"] = "Affliction", ["warlock-solo"] = "Demonology",

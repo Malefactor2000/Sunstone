@@ -126,14 +126,14 @@ local function Walk(px, py, spacing, limit, fn)
   for i = bi, #path - 1 do
     local ex, ey = path[i + 1][1], path[i + 1][2]
     local seg = Dist(x, y, ex, ey)
-    local water = path[i + 1][3]
+    local water, guess = path[i + 1][3], path[i + 1].guess
     while seg >= carry do
       x, y = x + (ex - x) * carry / seg, y + (ey - y) * carry / seg
       seg = seg - carry
       carry = spacing
       n = n + 1
       if n > limit then return best end
-      fn(x, y, water)
+      fn(x, y, water, guess)
     end
     carry = carry - seg
     x, y = ex, ey
@@ -146,10 +146,10 @@ local function Draw(px, py, inst)
   if not pins or not path then return end
   local color = path.gray and GRAY
   local i = 0
-  local off = Walk(px, py, SPACING, MAX_DOTS, function(x, y, water)
+  local off = Walk(px, py, SPACING, MAX_DOTS, function(x, y, water, guess)
     i = i + 1
     local d = Dot(miniDots, i, 6)
-    local c = color or (water and BLUE or GOLD)
+    local c = color or (guess and GRAY) or (water and BLUE or GOLD)
     d.tex:SetVertexColor(c[1], c[2], c[3], 1 - (i / MAX_DOTS) * 0.5)
     d:Show()
     pins:AddMinimapIconWorld(REF, d, inst, x, y, false)
@@ -165,10 +165,10 @@ local function DrawWorld(px, py, inst)
   if not pins or not path or not pins.AddWorldMapIconWorld then return end
   local color = path.gray and GRAY
   local i = 0
-  Walk(px, py, WORLD_SPACING, MAX_WORLD, function(x, y, water)
+  Walk(px, py, WORLD_SPACING, MAX_WORLD, function(x, y, water, guess)
     i = i + 1
     local d = Dot(worldDots, i, 7)
-    local c = color or (water and BLUE or GOLD)
+    local c = color or (guess and GRAY) or (water and BLUE or GOLD)
     d.tex:SetVertexColor(c[1], c[2], c[3], 0.9)
     d:Show()
     pins:AddWorldMapIconWorld(REF, d, inst, x, y, HBD_PINS_WORLDMAP_SHOW_CONTINENT or 2)
@@ -185,7 +185,7 @@ local function Plan(inst, px, py, tx, ty, m)
     local pts, why = Ly.Find(inst, px, py, tx, ty, m)
     if pts or why ~= "skip" then return pts, why end
   end
-  return NS.Nav.Find(inst, px, py, tx, ty)
+  return NS.Nav.Find(inst, px, py, tx, ty, { near = true }) -- (no way all the way: as near as the ground allows, then gray)
 end
 
 local function Start(inst, px, py, tx, ty, title, m, why)
@@ -199,12 +199,16 @@ local function Finish(ok, pts, info)
   job = nil
   if ok and pts then
     path = pts
-    plan.straight = false
+    plan.straight = pts.partial and true or false -- (a way only part of the way is tried again as you go)
     local len, notes = 0, {}
     for i = 1, #pts - 1 do len = len + Dist(pts[i][1], pts[i][2], pts[i + 1][1], pts[i + 1][2]) end
     for i = 1, #pts do if pts[i].note then notes[#notes + 1] = pts[i].note end end
     Tr.status = string.format("Trail to %s: %d yards, %d turn%s around the terrain%s.", plan.title or "your destination",
       floor(len + 0.5), #pts - 2, #pts == 3 and "" or "s", #notes > 0 and (" (" .. table.concat(notes, ", then ") .. ")") or "")
+    if pts.partial then
+      Tr.status = Tr.status .. " The ground data has no way all the way (" .. tostring(pts.partial) .. "), so the last stretch is a gray "
+        .. "straight line: likely a lift, a narrow pass or a tunnel. Walk it once and Sunstone knows it."
+    end
   else
     -- no way found (or an error): a plain straight line, drawn gray
     local hbd = NS.HBD()

@@ -73,15 +73,16 @@ tips = {
 [84212]="Back to Sebastian Jurgens on the island off Tanaris.",
 [84213]="Follow Sebastian down to the teleporter (it puts you in Westfall or Tirisfal Glades), talk to him again and press the button: Harvest Golem V000-A is an elite with over 200,000 health. Bring a healer and a damage dealer or two. Interrupt its casts, then kite it until its armor stacks fall off, then save your defensive cooldowns for the last part. Loot the Mech Arm on the ground for the rewards.",
 },
--- the only camp decoration guides know: steps { text, about, map, x, y }
-banner = {item=278030,name="Scarlet Banner",what="A banner for your camp, for looks only. Any profession.",
+-- the only camp decoration guides know: steps { text, about, map, x, y }. Two guides agree on the places and the order; the
+-- extra tips (statue places, red statues, the mail, the Spirit buff) are from Killaks' video guide of 30 Nov 2026 (CC BY).
+banner = {item=278030,name="Scarlet Banner",what="A banner for your camp. Meant to give a Spirit buff, but players report it doesn't work yet, so for now it's for looks, and it takes one of the five places around a fire. Any profession, no quest to pick up.",
 steps={
 {"Arathi Echo","From a grave behind the barn at Go'shek Farm, on its east side.",1417,62.2,54.5},
 {"Theramore Echo","From a grave in the graveyard across the bridge from Theramore Isle.",1445,63.7,42.4},
 {"Swamp Echo","By a tree at Splinterspear Junction, near the way to Deadwind Pass.",1435,16.8,53.6},
-{"Graveyard Echo","Inside Scarlet Monastery, Graveyard wing: the back corner beside the southern mausoleum."},
-{"Four statues in the Library wing's hallway","One echo at each, in this order: Blake Godwyn (warrior) the Swamp Echo, Primwell Skye (mage) the Arathi Echo, Janet Kaitway (paladin) the Theramore Echo, Brother Paxwell (priest) the Graveyard Echo. In the wrong order the dungeon has to be reset."}},
-note="From one guide, which says it works as it did in Season of Discovery."},
+{"Graveyard Echo","Inside Scarlet Monastery, Graveyard wing, in the outdoor graveyard. One guide says the back corner beside the southern mausoleum; another says a fenced plot about halfway along, on your left as you face the last boss, and harder to spot than the others."},
+{"Four statues in the Library wing's hallway","Past Houndmaster Loksey's room. As you come in, the priest faces you and the warrior is on your right; turn left and the mage is the second statue on the right, and the paladin stands alone at the far end. One echo at each, in this order: Blake Godwyn (warrior) the Swamp Echo, Primwell Skye (mage) the Arathi Echo, Janet Kaitway (paladin) the Theramore Echo, Brother Paxwell (priest) the Graveyard Echo. In the wrong order the statues turn red: leave, reset the dungeon and try again. In the right order a glowing banner appears in the middle of the room. In a group, if someone else loots it first, check your mail before resetting: players report getting it there."}},
+note="From two guides. Get the echoes in any order: only the statues' order matters. The graves are easy to miss: hover each one until one can be clicked. Level 35 or a group for the Scarlet Monastery parts."},
 rules = {
 {"How a camp works","Put down a campfire anywhere outdoors, then camp objects around it. Sit (/sit) for a minute and you get its buffs; other players' objects count too, and yours help them."},
 {"One each","A character can put down one object, again after an hour. Guides differ on how long a fire burns: ten minutes or an hour."},

@@ -445,13 +445,29 @@ function E.Holiday(qid)
   return HOLIDAY[sort] or ""
 end
 
+-- You know the camp recipe a Camping 101 teaches already (from a trainer at 20, say)? Then nobody gives it: Raan Wildwind on Zephras
+-- Isle didn't offer Camping 101: Leatherworking to a hunter who knew the Camp Tent. Only the crafting professions' camp recipes are
+-- in Data.lua, so the gathering ones' Camping 101 stays as it was.
+local function CampTaught(prof)
+  local P = NS.Professions
+  if not (P and P.Known) then return false end
+  for _, r in ipairs(E.Data().recipes[prof] or {}) do
+    if r.cat == "Camping" and not r.st and not r.ri and (not r.sd or r.sd == Side()) and P.Known(r) then return true end
+  end
+  return false
+end
+
 function E.QuestOK(qid, anyTime) -- anyTime: a holiday's quest counts even while the holiday isn't on
   if anyTime then if E.Blocked(qid) then return false end elseif E.Hidden(qid) then return false end
   if not RaceOK(Q("Quest", qid, "requiredRaces")) or not ClassOK(QuestField(qid, "requiredClasses", 5)) then return false end
   local d = E.Data().quests[qid]
   if d and (d[4] == "A" or d[4] == "H") and d[4] ~= Side() then return false end
-  for _, sk in ipairs({ Q("Quest", qid, "requiredSkill") or false }) do -- a profession quest: only with that profession
-    if sk and type(sk[1]) == "number" and NS.SKILL_NAME and NS.SKILL_NAME[sk[1]] and not E.Skill(NS.SKILL_NAME[sk[1]]) then return false end
+  local sk = Q("Quest", qid, "requiredSkill") -- a profession quest: only with that profession
+  local prof = type(sk) == "table" and type(sk[1]) == "number" and NS.SKILL_NAME and NS.SKILL_NAME[sk[1]]
+  if prof then
+    if not E.Skill(prof) then return false end
+    local name = E.QuestName(qid)
+    if type(name) == "string" and name:find("^Camping 101: ") and CampTaught(prof) then return false end
   end
   return true
 end
@@ -817,6 +833,27 @@ function E.CostText(sv)
   return table.concat(bits, ", ")
 end
 
+-- A vendor's limited supply of an item, by Classic's tables: "Limited supply: 1 at a time, another about every 2 hours ..."
+function E.Limited(item, npc)
+  local C = _G.SunstoneCollect
+  local l = type(C) == "table" and type(C.limited) == "table" and C.limited[item]
+  if type(l) ~= "table" then return nil end
+  for k = 1, #l - 2, 3 do
+    if l[k] == npc then
+      local n, s = l[k + 1], l[k + 2]
+      local every = s >= 3600 and ((s % 3600 == 0 and string.format("%d hour", s / 3600) or string.format("%.1f hour", s / 3600)) .. (s == 3600 and "" or "s"))
+        or string.format("%d minutes", math.floor(s / 60 + 0.5))
+      return string.format("Limited supply: %d at a time, another about every %s (Classic's timer; anyone can buy it first)", n, every)
+    end
+  end
+end
+-- what players say about getting it that no table has yet (CollectData's reports), or nil
+function E.Report(item)
+  local C = _G.SunstoneCollect
+  local t = item and type(C) == "table" and type(C.reports) == "table" and C.reports[item]
+  return type(t) == "string" and t or nil
+end
+
 -- The ways to get a recipe (for its own page and for crafting): rows, and the quickest one's minutes
 function E.RecipeSources(r)
   local out = {}
@@ -849,6 +886,8 @@ function E.RecipeSources(r)
         if f.id == r.rep[1] then bits[#bits + 1] = string.format("needs %s with %s (%s)", STANDING[r.rep[2]] or "?", f.n, E.StandingText(f.id)) end
       end
     end
+    local lim = E.Limited(r.ri, v.id)
+    if lim then bits[#bits + 1] = lim end
     out[#out + 1] = { mins = v.mins + (r.fav and 60 or 2) + (r.rep and 120 or 0), label = "Sold by " .. v.name, place = v.p, d = table.concat(bits, "\n") }
   end
   -- vendors you've seen selling it (any of your characters opened their window): fills in what the data misses, like

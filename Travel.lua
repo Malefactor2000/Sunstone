@@ -260,6 +260,13 @@ end
 local function Learned()
   return NS.db and type(NS.db.xings) == "table" and NS.db.xings or {}
 end
+-- a zone, or a map inside one (not a continent or the world map)
+local function IsZone(m)
+  local hbd = NS.HBD()
+  local d = hbd and type(hbd.mapData) == "table" and hbd.mapData[m]
+  local t = type(d) == "table" and d.mapType
+  return type(t) ~= "number" or t >= 3
+end
 
 local function Link(a, b, cost, how)
   a.edges[#a.edges + 1] = { to = b, cost = cost, how = how }
@@ -277,7 +284,7 @@ local function Build()
   end
   -- ...and the ones you've walked through that no list had (LearnNew)
   for _, c in ipairs(Learned()) do
-    if type(c) == "table" and Num(c.m) and Num(c.x) and Num(c.y) and Num(c.to) then
+    if type(c) == "table" and Num(c.m) and Num(c.x) and Num(c.y) and Num(c.to) and IsZone(c.m) and IsZone(c.to) then
       local n = Index(AddNode(nodes, { m = c.m, x = c.x, y = c.y, kind = "cross", to = c.to, key = CrossKey(c) }))
       if n then n.via, n.viaLen = Via(n) end
     end
@@ -617,7 +624,7 @@ function T.Hops(a, b)
         local step = (#out == 0 and s.how == "cross") and Step(start, { wx = s.from.wx, wy = s.from.wy, inst = s.from.inst, far = s.node, via = via }) or 0
         if step == 0 then out[#out + 1] = { m = s.from.m, x = s.from.x, y = s.from.y } end
         for k = math.max(step, 1), via and #via or 0 do out[#out + 1] = { m = via[k].m, x = via[k].x, y = via[k].y } end
-        out[#out + 1] = { m = s.node.m, x = s.node.x, y = s.node.y }
+        out[#out + 1] = { m = s.node.m, x = s.node.x, y = s.node.y, ride = s.how ~= "cross" or nil }
       end
     end
   end
@@ -651,20 +658,20 @@ local function Round2(v) return math.floor(v * 100 + 0.5) / 100 end
 local function LearnNew(fromM, toM, inst, pts)
   local n = #pts
   local A, B = pts[n - 1], pts[n]
-  if not (A.m == fromM and B.m == toM) then return false end
+  if not (A.m == fromM and B.m == toM) then return false, "the walk doesn't match the zones" end
   local function Dd(ax, ay, bx, by) return math.sqrt((ax - bx) ^ 2 + (ay - by) ^ 2) end
   local d = Build()
   -- already known at this border, in either direction: nothing new
   for _, a in ipairs(d.byMap[Canon(fromM)] or {}) do
-    if a.kind == "cross" and Canon(a.to) == Canon(toM) and a.inst == inst and a.wx and Dd(a.wx, a.wy, A.x, A.y) < KNOWN then return false end
+    if a.kind == "cross" and Canon(a.to) == Canon(toM) and a.inst == inst and a.wx and Dd(a.wx, a.wy, A.x, A.y) < KNOWN then return false, "already known here" end
   end
   for _, a in ipairs(d.byMap[Canon(toM)] or {}) do
-    if a.kind == "cross" and Canon(a.to) == Canon(fromM) and a.inst == inst and a.wx and Dd(a.wx, a.wy, B.x, B.y) < KNOWN then return false end
+    if a.kind == "cross" and Canon(a.to) == Canon(fromM) and a.inst == inst and a.wx and Dd(a.wx, a.wy, B.x, B.y) < KNOWN then return false, "already known here" end
   end
   -- a boat or zeppelin dock at either end: that was a ride, not a walk
   for _, t in ipairs(Load().transport) do
     local tx, ty, ti = World(t.m, t.x, t.y)
-    if tx and ti == inst and (Dd(tx, ty, A.x, A.y) < 120 or Dd(tx, ty, B.x, B.y) < 120) then return false end
+    if tx and ti == inst and (Dd(tx, ty, A.x, A.y) < 120 or Dd(tx, ty, B.x, B.y) < 120) then return false, "a boat or zeppelin dock" end
   end
   -- the near side: the walk back from the border, about APPROACH yards, staying in the old zone
   local s, len = n - 1, 0
@@ -686,10 +693,10 @@ local function LearnNew(fromM, toM, inst, pts)
   end
   local wlen = 0
   for k = 2, #clean do wlen = wlen + Dd(clean[k - 1].x, clean[k - 1].y, clean[k].x, clean[k].y) end
-  if wlen > 3000 or Wander(clean) then return false end
+  if wlen > 3000 or Wander(clean) then return false, "wandered on the way" end
   local fx, fy = ZoneXY(fromM, S.x, S.y)
   local bx, by = ZoneXY(toM, B.x, B.y)
-  if not (fx and bx) then return false end
+  if not (fx and bx) then return false, "no map position" end
   local fwd = { m = fromM, x = Round2(fx), y = Round2(fy), to = toM, i = inst }
   local rev = { m = toM, x = Round2(bx), y = Round2(by), to = fromM, i = inst }
   NS.db.xings = Learned()
@@ -707,11 +714,20 @@ local function LearnNew(fromM, toM, inst, pts)
   graph, hopCache, dockCache, hopsCache, wayCache = nil, {}, {}, {}, {}
   if NS.Arrow then NS.Arrow.hopAt = nil end
   if NS.Route then NS.Route.arrowZone = nil end
-  return true
+  return true, "learned a new crossing"
+end
+
+-- everything worked out from the crossings, worked out again next time it's needed
+function T.Forget()
+  graph, hopCache, dockCache, hopsCache, wayCache = nil, {}, {}, {}, {}
+  if NS.Arrow then NS.Arrow.hopAt = nil end
+  if NS.Route then NS.Route.arrowZone = nil end
 end
 
 function T.LearnCrossing(fromM, toM, inst, pts)
-  if not (fromM and toM and inst and type(pts) == "table" and #pts >= 3) or Canon(fromM) == Canon(toM) then return false end
+  if not (fromM and toM and inst and type(pts) == "table" and #pts >= 3) then return false, "too short a walk" end
+  if Canon(fromM) == Canon(toM) then return false, "same zone" end
+  if not (IsZone(fromM) and IsZone(toM)) then return false, "not a zone" end
   local function D(a, b) return math.sqrt((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2) end
   local best, bi
   for _, n in ipairs(Build().byMap[Canon(fromM)] or {}) do
@@ -733,17 +749,17 @@ function T.LearnCrossing(fromM, toM, inst, pts)
     walk[#walk + 1] = pts[j]
     i = j + 1
   end
-  if #walk < 2 then return false end
+  if #walk < 2 then return false, "too short a walk" end
   local len = 0
   for k = 2, #walk do len = len + D(walk[k - 1], walk[k]) end
-  if len > 3000 then return false end
-  if Wander(walk) then return false end -- (wandered about on the way: nothing to learn from it)
+  if len > 3000 then return false, "too long a walk" end
+  if Wander(walk) then return false, "wandered on the way" end -- (wandered about on the way: nothing to learn from it)
   -- a straight walk needs nothing learned
   local bend = 0
   for k = 2, #walk - 1 do bend = math.max(bend, Off(walk[k], walk[1], walk[#walk])) end
   NS.db.via = type(NS.db.via) == "table" and NS.db.via or {}
   if bend < 40 then
-    if NS.db.via[best.key] == nil then return false end
+    if NS.db.via[best.key] == nil then return false, "known crossing, straight through" end
     NS.db.via[best.key] = nil
   else
     local kept = {}
@@ -756,7 +772,7 @@ function T.LearnCrossing(fromM, toM, inst, pts)
   graph, hopCache, dockCache, hopsCache, wayCache = nil, {}, {}, {}, {}
   if NS.Arrow then NS.Arrow.hopAt = nil end
   if NS.Route then NS.Route.arrowZone = nil end
-  return true
+  return true, "learned the way through"
 end
 
 function T.Directions(target)
@@ -1377,7 +1393,7 @@ function T.FlightOnTheWay(a, b)
     local j = h.N[i][bj]
     if not j or j == i then break end
     local x, y = h.list[i], h.list[j]
-    points[#points + 1] = { m = y.m, x = y.x, y = y.y }
+    points[#points + 1] = { m = y.m, x = y.x, y = y.y, ride = (h.direct[i][j] and x.kind == "flight") or nil }
     if not first then
       if h.direct[i][j] and x.kind == "flight" then
         first = { m = x.m, x = x.x, y = x.y, label = "Fly from " .. FlightName(x) .. " to " .. FlightName(y), fly = true }

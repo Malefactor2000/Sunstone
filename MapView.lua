@@ -157,10 +157,105 @@ function V.RouteStops(all)
     local cur = { m = s.m, x = s.x * 100, y = s.y * 100, wx = s.wx, wy = s.wy, inst = s.inst }
     if prev and NS.Travel and NS.Travel.Hops then
       local ok, hops = pcall(NS.Travel.Hops, prev, cur)
-      for _, h in ipairs(ok and hops or {}) do out[#out + 1] = { m = h.m, x = h.x, y = h.y, leg = i } end
+      for _, h in ipairs(ok and hops or {}) do out[#out + 1] = { m = h.m, x = h.x, y = h.y, leg = i, ride = h.ride } end
     end
     out[#out + 1] = { m = cur.m, x = cur.x, y = cur.y, leg = i }
     prev = cur
+  end
+  return out
+end
+
+-- The route's line around the terrain: you, then RouteStops' points, each with world yards { wx, wy, inst, leg }. A walk
+-- between two of them on the same continent bends around the terrain once a plan for it is ready (worked out in the
+-- background, a few milliseconds a frame, after the trail's own: straight until then, and where none is found). A flight,
+-- boat or lift stays straight. The walk from you follows the trail when the trail leads where it goes.
+local bent, failed, queued, queue, nBent = {}, {}, {}, {}, 0
+local job, jobKey
+local function LegKey(inst, a, b)
+  local f = math.floor
+  return f(inst) .. ":" .. f(a.wx / 10) .. "," .. f(a.wy / 10) .. ">" .. f(b.wx / 10) .. "," .. f(b.wy / 10)
+end
+local function RunLegs()
+  if not job then
+    if NS.Trail and NS.Trail.Busy and NS.Trail.Busy() then return end -- (the trail you follow comes first)
+    local q = table.remove(queue, 1)
+    if not q then return end
+    jobKey = q.key
+    job = coroutine.create(function() return NS.Nav.Find(q.inst, q.ax, q.ay, q.bx, q.by, { near = true, greed = 1.5, cap = 60000 }) end)
+  end
+  local t0 = debugprofilestop()
+  repeat
+    local ok, pts = coroutine.resume(job)
+    if coroutine.status(job) == "dead" then
+      job, queued[jobKey] = nil, nil
+      if nBent > 400 then bent, failed, nBent = {}, {}, 0 end
+      if ok and pts then bent[jobKey] = pts; nBent = nBent + 1 else failed[jobKey] = true end
+      return
+    end
+  until debugprofilestop() - t0 > 2
+end
+V.RunLegs = RunLegs
+local legRunner = CreateFrame("Frame")
+legRunner:SetScript("OnUpdate", function() if job or queue[1] then NS.Safe("route line", RunLegs) end end)
+function V.ForgetLegs() bent, failed, queued, queue, nBent, job = {}, {}, {}, {}, 0, nil end
+
+local function Dist(ax, ay, bx, by) return math.sqrt((ax - bx) ^ 2 + (ay - by) ^ 2) end
+-- the trail's points from the stretch nearest (px, py) on, when it ends at (tx, ty)
+local function TrailFrom(px, py, tx, ty)
+  local path = NS.Trail and NS.Trail.Path and NS.Trail.Path()
+  if type(path) ~= "table" or path.gray or #path < 2 then return nil end
+  local last = path[#path]
+  if Dist(last[1], last[2], tx, ty) > 15 then return nil end
+  local best, bi = math.huge, 1
+  for i = 1, #path - 1 do
+    local ax, ay, cx, cy = path[i][1], path[i][2], path[i + 1][1], path[i + 1][2]
+    local vx, vy = cx - ax, cy - ay
+    local l2 = vx * vx + vy * vy
+    local t = l2 > 0 and math.max(0, math.min(1, ((px - ax) * vx + (py - ay) * vy) / l2)) or 0
+    local d = Dist(px, py, ax + vx * t, ay + vy * t)
+    if d < best then best, bi = d, i end
+  end
+  local out = {}
+  for i = bi + 1, #path - 1 do out[#out + 1] = path[i] end
+  return out
+end
+
+function V.RouteWay(all)
+  local hbd = NS.HBD()
+  if not hbd then return {} end
+  -- (the stops keep their zone spots, m x y; the bends in between have only world yards)
+  local pts = {}
+  local zx, zy, zm = hbd:GetPlayerZonePosition()
+  if zx and zm then
+    local px, py, pinst = hbd:GetPlayerWorldPosition()
+    pts[1] = { wx = px, wy = py, inst = pinst, m = zm, x = zx * 100, y = zy * 100, leg = 0, you = true }
+  end
+  for _, p in ipairs(V.RouteStops(all)) do
+    local wx, wy, inst = hbd:GetWorldCoordinatesFromZone(p.x / 100, p.y / 100, p.m)
+    pts[#pts + 1] = { wx = wx, wy = wy, inst = inst, m = p.m, x = p.x, y = p.y, leg = p.leg, ride = p.ride }
+  end
+  local out = {}
+  for i, b in ipairs(pts) do
+    local a = pts[i - 1]
+    if a and a.wx and b.wx and a.inst == b.inst and not b.ride and NS.Nav and NS.Nav.Has(b.inst) and Dist(a.wx, a.wy, b.wx, b.wy) > 40 then
+      local mid
+      if a.you then
+        mid = TrailFrom(a.wx, a.wy, b.wx, b.wy)
+      else
+        local key = LegKey(b.inst, a, b)
+        local way = bent[key]
+        if way then
+          mid = {}
+          for k = 2, #way - 1 do mid[#mid + 1] = way[k] end
+        elseif not failed[key] and not queued[key] then
+          if #queue >= 60 then local old = table.remove(queue, 1); queued[old.key] = nil end -- (a route that changed: its old legs)
+          queued[key] = true
+          queue[#queue + 1] = { key = key, inst = b.inst, ax = a.wx, ay = a.wy, bx = b.wx, by = b.wy }
+        end
+      end
+      for _, q in ipairs(mid or {}) do out[#out + 1] = { wx = q[1], wy = q[2], inst = b.inst, leg = b.leg } end
+    end
+    out[#out + 1] = b
   end
   return out
 end
@@ -179,33 +274,17 @@ function V.DrawRoute()
   -- a trip somewhere (a dungeon's door) instead of the quest route, until you get there or re-plan
   local stops = V.trip and { V.trip } or NS.Route and NS.Route.stops or {}
   if #stops == 0 then return end
-  -- you, then each stop; a leg into another zone goes through the zone crossings on the way (not over the mountains)
+  -- you, then each stop; a leg into another zone goes through the zone crossings on the way (not over the mountains), and
+  -- each walk bends around the terrain (V.RouteWay)
   local pts = {}
-  local function Add(p, leg)
-    local x, y = hbd:TranslateZoneCoordinates(p.x / 100, p.y / 100, p.m, mapID, true)
-    if x then pts[#pts + 1] = { x, y, leg } end
-  end
-  local prev
-  local px, py, pm = hbd:GetPlayerZonePosition()
-  if px and pm then
-    prev = { m = pm, x = px * 100, y = py * 100 }
-    prev.wx, prev.wy, prev.inst = hbd:GetPlayerWorldPosition()
-    Add(prev, 0)
-  end
-  for i, s in ipairs(stops) do
-    if i > 1 and mode ~= "all" then break end -- (the rest of the round only when asked for)
-    local cur = { m = s.m, x = s.x * 100, y = s.y * 100, wx = s.wx, wy = s.wy, inst = s.inst }
-    if prev and NS.Travel and NS.Travel.Hops then
-      local ok, hops = pcall(NS.Travel.Hops, prev, cur)
-      for _, h in ipairs(ok and hops or {}) do Add(h, i) end
-    end
-    Add(cur, i)
-    prev = cur
+  local world = hbd.GetZoneCoordinatesFromWorldInstance
+  for _, p in ipairs(V.RouteWay(mode == "all")) do
+    local x, y
+    if p.m then x, y = hbd:TranslateZoneCoordinates(p.x / 100, p.y / 100, p.m, mapID, true)
+    elseif world then x, y = world(hbd, p.wx, p.wy, p.inst, mapID, true) end
+    if x then pts[#pts + 1] = { x, y, p.leg } end
   end
   local w, h, zoom = lw, lh, lz
-  local legs = 0
-  for _, p in ipairs(pts) do if p[3] == 1 then legs = legs + 1 end end
-  local dots = legs <= 1 and not V.trip and NS.Trail and NS.Trail.Path and NS.Trail.Path() ~= nil -- the trail's dots already show the way to the next stop
   local n = 0
   for pass = 1, 2 do -- a dark edge under the whole way, then the lines
   for i = 2, #pts do
@@ -222,7 +301,7 @@ function V.DrawRoute()
     elseif (pts[i][3] or 1) <= 1 then l:SetColorTexture(1, 0.90, 0.52, 0.95) else l:SetColorTexture(0.45, 0.80, 1, 0.9) end
     l:SetStartPoint("TOPLEFT", layer, pts[i - 1][1] * w, -pts[i - 1][2] * h)
     l:SetEndPoint("TOPLEFT", layer, pts[i][1] * w, -pts[i][2] * h)
-    l:SetShown(not (dots and (pts[i][3] or 1) <= 1))
+    l:Show()
   end
   end
 end

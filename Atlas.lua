@@ -2,6 +2,8 @@
 -- anywhere, in the game's own parchment style, with the land you've explored drawn in. The route, its stops, the trail, where you've been, quests,
 -- flight masters, boats and dungeon doors are on it. It's Sunstone's own sheet laid over the map (the game's map underneath is never touched, so
 -- it works in combat too); right-click steps out, the button at the bottom or any other map choice goes back to the game's own map.
+-- A place that isn't on the world map (Zephras Isle, up in the sky) gets a sheet of its own: its map, zoomed and dragged the same way,
+-- with the same pins and lines. MapUtils has no map of those, so there it works with MapUtils on too.
 -- Information only.
 
 local _, NS = ...
@@ -12,18 +14,31 @@ local C = NS.C
 local W, H = 1002, 668           -- the world sheet's own units
 local WORLD, CONTS = 947, { [1414] = 1, [1415] = 0 }
 local MAXZ, STEP, SPEED = 75, 1.22, 11
+local ISLE_MAXZ = 9              -- on a sheet of its own the map fits at 1, so this is far closer than the game's map goes
 local floor, max, min, exp, log, abs, sqrt = math.floor, math.max, math.min, math.exp, math.log, math.abs, math.sqrt
 local function Num(v) return type(v) == "number" and v or nil end
 local function List(v) return type(v) == "table" and v or {} end
 local function Ease(v, a, b) local t = max(0, min(1, (v - a) / (b - a))) return t * t * (3 - 2 * t) end
 
-function At.On() return not (NS.db and NS.db.atlas == false) and not (NS.IsAddOnLoaded and NS.IsAddOnLoaded("MapUtils")) end
+-- nil: the world sheet; or { m = the map that is the sheet, inst = its world, name }: a place off the world map (Zephras Isle)
+local isle
+local function Top() return isle and ISLE_MAXZ or MAXZ end
+local function Wide() return isle and 30 or nil end -- (for what shows from how close: a sheet of its own is always close)
+
+local function MapUtils() return NS.IsAddOnLoaded and NS.IsAddOnLoaded("MapUtils") end
+function At.On() return not (NS.db and NS.db.atlas == false) and not MapUtils() end
 
 ---------------------------------------------------------------------------
 -- Where things are on the sheet (0 to 1)
 ---------------------------------------------------------------------------
 function At.Point(wx, wy, inst)
   local hbd = NS.HBD()
+  if isle then
+    if not (hbd and wx and wy and inst == isle.inst and hbd.GetZoneCoordinatesFromWorld) then return nil end
+    local ok, u, v = pcall(hbd.GetZoneCoordinatesFromWorld, hbd, wx, wy, isle.m, true)
+    if ok and Num(u) and Num(v) then return u, v end
+    return nil
+  end
   if not (hbd and wx and wy and (inst == 0 or inst == 1) and hbd.GetAzerothWorldMapCoordinatesFromWorld) then return nil end
   local ok, u, v = pcall(hbd.GetAzerothWorldMapCoordinatesFromWorld, hbd, wx, wy, inst, true)
   if ok and Num(u) and Num(v) then return u, v end
@@ -34,19 +49,60 @@ function At.Spot(m, x, y) -- a place on a zone's map (0 to 1)
   local ok, wx, wy, inst = pcall(hbd.GetWorldCoordinatesFromZone, hbd, x, y, m)
   if ok and wx then return At.Point(wx, wy, inst) end
 end
-local rects = {}
+local function Answers(m) -- can the map data place this map yet? (a "no" from before it can isn't kept: asked again next time)
+  local hbd = NS.HBD()
+  if not (hbd and hbd.GetWorldCoordinatesFromZone and (isle and hbd.GetZoneCoordinatesFromWorld or hbd.GetAzerothWorldMapCoordinatesFromWorld)) then return false end
+  local ok, wx = pcall(hbd.GetWorldCoordinatesFromZone, hbd, 0.5, 0.5, m)
+  return ok and wx ~= nil
+end
+local rects, isleRects = {}, {} -- (the world sheet's, the one of its own's)
 function At.Rect(m) -- -> left, top, right, bottom; nil: not on the sheet
-  local r = rects[m]
+  local cache = isle and isleRects or rects
+  local r = cache[m]
   if r == nil then
-    if m == WORLD then r = { 0, 0, 1, 1 }
+    if (isle and m == isle.m) or (not isle and m == WORLD) then r = { 0, 0, 1, 1 }
+    elseif isle and m == WORLD then r = false
     else
       local l, t = At.Spot(m, 0, 0)
       local rr, b = At.Spot(m, 1, 1)
       r = l and rr and rr > l and b > t and { l, t, rr, b } or false
+      if not r and not Answers(m) then return nil end
     end
-    rects[m] = r
+    cache[m] = r
   end
   if r then return r[1], r[2], r[3], r[4] end
+end
+local function OnWorld(m) -- on the world sheet, whatever sheet is shown now
+  if not m then return false end
+  local keep = isle
+  isle = nil
+  local ok, l = pcall(At.Rect, m)
+  isle = keep
+  return ok and l ~= nil
+end
+local isles = {}
+local function IsleFor(m) -- a zone or continent off the world map, with a picture to show: its sheet; nil: none
+  if not m or OnWorld(m) then return nil end
+  if isles[m] ~= nil then return isles[m] or nil end
+  local hbd = NS.HBD()
+  local d = false
+  local ok, wx, _, inst = pcall(hbd and hbd.GetWorldCoordinatesFromZone or error, hbd, 0.5, 0.5, m)
+  if not (ok and wx) then return nil end -- (not placed yet: asked again next time)
+  if Num(inst) and inst ~= 0 and inst ~= 1 then
+    local good, info = pcall(C_Map and C_Map.GetMapInfo or error, m)
+    local kind = good and type(info) == "table" and info.mapType
+    -- a continent or a zone (2, 3): not a dungeon, a city's own floor or the whole world
+    if (kind == 2 or kind == 3) and NS.ZoneMap and NS.ZoneMap.Art(m) then d = { m = m, inst = inst, name = info.name or "" } end
+  end
+  isles[m] = d
+  return d or nil
+end
+At.IsleFor = IsleFor
+-- the smooth map can show this map: everywhere with it on, and with MapUtils on where MapUtils has no map (Zephras Isle)
+function At.Allowed(m)
+  if NS.db and NS.db.atlas == false then return false end
+  if not MapUtils() then return true end
+  return m ~= nil and IsleFor(m) ~= nil
 end
 function At.Fit(m) -- the view that fills the window with a map -> x, y, zoom
   local l, t, r, b = At.Rect(m)
@@ -64,8 +120,13 @@ local dirty = true
 At.view = view
 
 local function Clamp() -- (the world fits at zoom 1; a continent's own map reaches past the world map's left or right edge, never past its top or bottom)
-  local free = max(0, min(1, (view.z - 1) / 0.18))
   local hw, hh = vw / (2 * W * S * view.z), vh / (2 * H * S * view.z)
+  if isle then -- a sheet of its own: just its edges
+    view.x = hw < 0.5 and max(hw, min(1 - hw, view.x)) or 0.5
+    view.y = hh < 0.5 and max(hh, min(1 - hh, view.y)) or 0.5
+    return
+  end
+  local free = max(0, min(1, (view.z - 1) / 0.18))
   local x0, x1 = 0.5 + (hw - 0.186 - 0.5) * free, 0.5 + (1.159 - hw - 0.5) * free
   view.x = x0 < x1 and max(x0, min(x1, view.x)) or 0.5
   view.y = hh < 0.5 and max(hh, min(1 - hh, view.y)) or 0.5
@@ -80,11 +141,12 @@ local function At2(ox, oy) return view.x + ox / (W * S * view.z), view.y + oy / 
 
 function At.Zoom(delta, ox, oy)
   view.glide = nil
-  view.tz = max(1, min(MAXZ, (view.tz or view.z) * STEP ^ delta))
+  view.tz = max(1, min(Top(), (view.tz or view.z) * STEP ^ delta))
   view.ox, view.oy = ox or 0, oy or 0
   view.ax, view.ay = At2(view.ox, view.oy)
 end
 function At.Glide(x, y, z, secs)
+  z = max(1, min(Top(), z))
   view.tz = z
   view.glide = { x0 = view.x, y0 = view.y, z0 = view.z, x1 = x, y1 = y, z1 = z, t = 0, d = secs or 0.7 }
 end
@@ -104,14 +166,14 @@ local function Sheet(parent, level, all)
   s:SetFrameLevel(level)
   return s
 end
-local function Tiles(sheet, m) -- the map's own picture, without anything on it
+local function Tiles(sheet, m, all) -- the map's own picture, without anything on it (all: with all its land, where you haven't been too)
   local art = NS.ZoneMap and NS.ZoneMap.Art(m)
   local l, t, r, b = At.Rect(m)
   if not (art and l) then return false end
   local sx, sy = (r - l) * W / art.w, (b - t) * H / art.h
   for _, p in ipairs(art.tiles) do
-    if p[8] == "BACKGROUND" then
-      local x = sheet:CreateTexture(nil, "BACKGROUND")
+    if p[8] == "BACKGROUND" or all then
+      local x = sheet:CreateTexture(nil, p[8] == "BORDER" and "BORDER" or "BACKGROUND")
       x:SetTexture(p[1], nil, nil, "TRILINEAR")
       -- the last column and row run over the edge of the map
       local w, h = min(p[4], art.w - p[2]), min(p[5], art.h - p[3])
@@ -186,6 +248,18 @@ local function InView(z)
   return z.r > view.x - hw and z.l < view.x + hw and z.b > view.y - hh and z.t < view.y + hh
 end
 local function Ground() -- what's shown at this zoom, and how strongly
+  for m, s in pairs(lay.isles) do s:SetShown(isle ~= nil and m == isle.m) end
+  lay.world:SetShown(not isle)
+  if isle then -- a sheet of its own: just its map
+    for _, s in pairs(lay.conts) do s:Hide() end
+    lay.shade:SetAlpha(0)
+    for _, zn in pairs(zones) do
+      if zn.land then zn.land:Hide() end
+      if zn.base then zn.base:Hide() end
+    end
+    if lay.under then lay.under.sheet:Hide() end
+    return
+  end
   local z = view.z
   local near = view.x < 0.48 and 1414 or 1415
   for m, s in pairs(lay.conts) do
@@ -281,19 +355,21 @@ local function Lines()
   end
   -- the route
   local V = NS.MapView
-  if V and V.RouteStops and (V.LineMode() ~= "off" or V.trip) then
+  if V and V.RouteWay and (V.LineMode() ~= "off" or V.trip) then
     local pts = {}
-    if px then local u, v = At.Point(px, py, inst); pts[1] = { u, v, 0 } end
-    for _, p in ipairs(V.RouteStops(V.LineMode() == "all")) do
-      local u, v = At.Spot(p.m, p.x / 100, p.y / 100)
-      pts[#pts + 1] = { u, v, p.leg }
+    for _, p in ipairs(V.RouteWay(V.LineMode() == "all")) do -- (around the terrain: MapView.lua)
+      local u, v
+      if p.you and px then u, v = At.Point(px, py, inst)
+      elseif p.m then u, v = At.Spot(p.m, p.x / 100, p.y / 100)
+      else u, v = At.Point(p.wx, p.wy, p.inst) end
+      if u then pts[#pts + 1] = { u, v, p.leg } end
     end
     Way(pts, function(p) return (p[3] or 1) <= 1 and NEXT or REST end, 3.2, 2)
   end
   -- inside a building, cave or mine (on a floor Sunstone follows): zoomed in, the floors at your height, so its tunnels, halls
   -- and rooms show where the map has nothing
   local Ly = NS.Layers
-  local fade = inst and Ly and Ly.Outline and Ease(view.z, 3, 6) or 0
+  local fade = inst and Ly and Ly.Outline and Ease(Wide() or view.z, 3, 6) or 0
   if fade > 0 and not (Ly.DownMap and Ly.DownMap()) then
     local strokes, cell = Ly.Outline(5)
     if strokes and #strokes > 0 and #strokes < 3000 then
@@ -474,8 +550,8 @@ local function Place()
       o:Hide()
     end
   end
-  for k = 1, pinN do local p = pins[k]; Set(p, p.u, p.v, view.z >= p.least, 12) end
-  local a = min(Ease(view.z, 1.5, 2.3), 1 - Ease(view.z, 9, 14))
+  for k = 1, pinN do local p = pins[k]; Set(p, p.u, p.v, (Wide() or view.z) >= p.least, 12) end
+  local a = isle and 0 or min(Ease(view.z, 1.5, 2.3), 1 - Ease(view.z, 9, 14)) -- (the world's zone names)
   for k, m in ipairs(order) do
     local l, z = labels[k], zones[m]
     if not l then
@@ -508,6 +584,17 @@ end
 -- the zone and the spot under the pointer
 function At.Under(u, v)
   local hbd = NS.HBD()
+  if isle then -- a sheet of its own: its map, or a zone on it
+    if not (u and v and u >= 0 and u <= 1 and v >= 0 and v <= 1) then return nil end
+    local good, info = pcall(C_Map.GetMapInfoAtPosition, isle.m, u, v)
+    if good and type(info) == "table" and info.mapID and info.mapID ~= isle.m and hbd then
+      local ok, wx, wy = pcall(hbd.GetWorldCoordinatesFromZone, hbd, u, v, isle.m)
+      local ok2, zx, zy
+      if ok and wx then ok2, zx, zy = pcall(hbd.GetZoneCoordinatesFromWorld, hbd, wx, wy, info.mapID) end
+      return info.mapID, info.name, ok2 and Num(zx) or nil, ok2 and Num(zy) or nil
+    end
+    return isle.m, isle.name, u, v
+  end
   local w = hbd and hbd.worldMapData
   for cont, inst in pairs(CONTS) do
     local d = type(w) == "table" and w[inst]
@@ -588,12 +675,16 @@ end
 
 local function Click(button)
   if button == "RightButton" then
+    if isle then
+      if view.z > 1.06 then At.GlideTo(isle.m) else At.Hide() end
+      return
+    end
     if view.z > 3 then At.GlideTo(view.x < 0.48 and 1414 or 1415)
     elseif view.z > 1.06 then At.Glide(0.5, 0.5, 1)
     else At.Hide() end
     return
   end
-  if view.z < 9 then -- into the zone under the pointer
+  if view.z < 9 and not isle then -- into the zone under the pointer
     local u, v = At2(Cursor())
     local m = At.Under(u, v)
     if m and At.Rect(m) and not CONTS[m] then At.GlideTo(m) end
@@ -616,9 +707,12 @@ local function Make()
   plane = CreateFrame("Frame", nil, f)
   plane:SetSize(W, H)
   plane:SetPoint("TOPLEFT", f, "CENTER", 0, 0)
-  lay = { conts = {} }
+  lay = { conts = {}, isles = {} }
   local base = Num(f:GetFrameLevel()) or 1
+  lay.level = base
   plane:SetFrameLevel(base + 1)
+  local keep = isle -- (the world's own pictures go where they are on the world sheet)
+  isle = nil
   lay.world = Sheet(plane, base + 2)
   Tiles(lay.world, WORLD)
   for m in pairs(CONTS) do
@@ -627,6 +721,7 @@ local function Make()
     Cut(lay.conts[m], m, m == 1414 and "softr.png" or "softl.png") -- (fading into the world's sea toward the other continent)
     Tiles(lay.conts[m], m)
   end
+  isle = keep
   lay.shadeOn = Sheet(plane, base + 4)
   lay.shade = lay.shadeOn:CreateTexture(nil, "BACKGROUND")
   lay.shade:SetPoint("TOPLEFT", plane, "TOPLEFT", -W, H)
@@ -702,15 +797,37 @@ function At.Size()
   lay.zoomed, dirty = nil, true
 end
 function At.Shown() return f ~= nil and f:IsShown() == true end
+local function Frame(want) -- switch to the world sheet (nil) or one of its own; -> whether it changed
+  local changed = (want and want.m) ~= (isle and isle.m)
+  if changed then
+    isle = want
+    isleRects = {}
+    dirty = true
+  end
+  if lay then
+    if changed then lay.zoomed = nil end
+    if want and not lay.isles[want.m] then
+      local s = Sheet(plane, lay.level + 3)
+      Tiles(s, want.m, true)
+      lay.isles[want.m] = s
+    end
+  end
+  return changed
+end
 -- Lays the sheet over the map, starting from just what the map shows
 function At.Show(mapID)
-  local x, y, z = At.Fit(mapID or WORLD)
-  if not x then return false end
+  mapID = mapID or WORLD
+  local want = not OnWorld(mapID) and IsleFor(mapID) or nil
+  if not want and not OnWorld(mapID) then return false end
   if not f and not Make() then return false end
+  local changed = Frame(want)
+  local x, y, z = At.Fit(mapID)
+  if not x then return false end
   local strata = WorldMapFrame.GetFrameStrata and WorldMapFrame:GetFrameStrata()
   if strata == "FULLSCREEN" or strata == "FULLSCREEN_DIALOG" then pcall(f.SetFrameStrata, f, "FULLSCREEN_DIALOG") else pcall(f.SetFrameStrata, f, "DIALOG") end
   At.Size()
-  Zones()
+  if not isle then Zones() end
+  if changed and At.Shown() then view.x, view.y, view.z, view.tz, view.glide, view.ax = x, y, z, z, nil, nil end
   if not At.Shown() then
     view.x, view.y, view.z, view.tz, view.glide, view.ax = x, y, z, z, nil, nil
     f:Show()
@@ -722,11 +839,54 @@ function At.Show(mapID)
 end
 function At.Hide() if f then f:Hide() end end
 
+-- Pressing M: the smooth map opens with you in the middle, at the zoom that fits your zone (scroll out from there).
+-- Inside a dungeon, with MapUtils, or with "Open on where you are" off, the game's own map opens as before.
+local opened -- { id, t }: the map the game settled on as it opened, so that isn't taken as you picking a map
+function At.OnMeOn(m) return At.Allowed(m) and not (NS.db and NS.db.atlasOnMe == false) end
+function At.OpenOnMe()
+  if At.Shown() then return false end
+  if IsInInstance and IsInInstance() then return false end
+  local hbd = NS.HBD()
+  if not hbd then return false end
+  local map = WorldMapFrame
+  local id = map and map.GetMapID and map:GetMapID()
+  local px, py, pinst = hbd:GetPlayerWorldPosition()
+  local _, _, zone = hbd:GetPlayerZonePosition()
+  -- off the world map (Zephras Isle): its own sheet, you in the middle, close in
+  local home = pinst ~= 0 and pinst ~= 1 and IsleFor(id) or nil -- (only when the game's map opened on it)
+  if pinst ~= 0 and pinst ~= 1 then
+    if not home or home.inst ~= pinst or not At.OnMeOn(home.m) or not At.Show(home.m) then return false end
+    local u, v = At.Point(px, py, pinst)
+    if not u then At.Hide() return false end
+    local z = min(Top(), 2.5)
+    view.x, view.y, view.z, view.tz, view.glide, view.ax = u, v, z, z, nil, nil
+    lay.zoomed, dirty = nil, true
+    opened = { id = id, t = GetTime and GetTime() or 0 }
+    At.Redraw()
+    return true
+  end
+  if not At.OnMeOn(id) then return false end
+  if lay then Frame(nil) end
+  local u, v = At.Point(px, py, pinst)
+  if not u then return false end
+  local z
+  for _, m in ipairs({ zone, id }) do
+    if not z and m and m ~= WORLD and not CONTS[m] and At.Rect(m) then local _, _, fz = At.Fit(m); z = fz end
+  end
+  z = max(4, min(MAXZ, z or 22))
+  if not At.Show(id and At.Rect(id) and id or WORLD) then return false end
+  view.x, view.y, view.z, view.tz, view.glide, view.ax = u, v, z, z, nil, nil
+  lay.zoomed, dirty = nil, true
+  opened = { id = id, t = GetTime and GetTime() or 0 }
+  At.Redraw()
+  return true
+end
+
 function At.FitMe()
   local hbd = NS.HBD()
   local u, v
   if hbd then u, v = At.Point(hbd:GetPlayerWorldPosition()) end
-  if u then At.Glide(u, v, max(22, view.z)) end
+  if u then At.Glide(u, v, max(isle and 2.5 or 22, view.z)) end
 end
 function At.FitRoute()
   local l, t, r, b
@@ -743,10 +903,21 @@ function At.FitRoute()
   if not l then return end
   At.Glide((l + r) / 2, (t + b) / 2, max(1, min(45, 0.82 / max(r - l, b - t, 0.012))))
 end
+-- the sheet a place is on (its own for Zephras Isle, else the world), laid over the map
+local function ShowFor(m)
+  if not m then return false end
+  if IsleFor(m) then return At.Show(m) end
+  if not OnWorld(m) then return false end
+  local id = WorldMapFrame and WorldMapFrame.GetMapID and WorldMapFrame:GetMapID()
+  if id and OnWorld(id) and At.Show(id) then return true end
+  return At.Show(m)
+end
+local function Showable(m) return m ~= nil and (OnWorld(m) or IsleFor(m) ~= nil) end
 -- you and a place, both in view (the way there)
 function At.FitTo(m, x, y)
+  if not Showable(m) or not WorldMapFrame or not WorldMapFrame:IsShown() or not ShowFor(m) then return false end
   local u, v = At.Spot(m, x, y)
-  if not u or not WorldMapFrame or not WorldMapFrame:IsShown() or not At.Show(WorldMapFrame.GetMapID and WorldMapFrame:GetMapID() or m) and not At.Show(m) then return false end
+  if not u then return false end
   local hbd = NS.HBD()
   local pu, pv
   if hbd then pu, pv = At.Point(hbd:GetPlayerWorldPosition()) end
@@ -756,8 +927,7 @@ function At.FitTo(m, x, y)
 end
 -- The Map button on a row: opens the map with you and the place both in view (the place ringed: MapPins.Look)
 function At.Look(m, x, y)
-  local u = At.Spot(m, x, y)
-  if not u or not WorldMapFrame then return false end
+  if not Showable(m) or not WorldMapFrame then return false end
   if not WorldMapFrame:IsShown() then
     if InCombatLockdown and InCombatLockdown() then
       NS.Print("the game doesn't let addons open the map in combat: press M, then try again.")
@@ -777,7 +947,7 @@ function At.FitSpots(list)
     end
     if ToggleWorldMap then pcall(ToggleWorldMap) end
   end
-  if not WorldMapFrame:IsShown() or not At.Show(WorldMapFrame.GetMapID and WorldMapFrame:GetMapID() or list[1].m) and not At.Show(list[1].m) then return false end
+  if not WorldMapFrame:IsShown() or not ShowFor(list[1].m) then return false end
   local l, t, r, b
   for _, s in ipairs(list) do
     local u, v = At.Spot(s.m, s.x / 100, s.y / 100)
@@ -789,8 +959,7 @@ function At.FitSpots(list)
 end
 -- Opens the map on a place and zooms into it (the route's stops, from Sunstone's window)
 function At.Focus(m, x, y, zoom)
-  local u, v = At.Spot(m, x, y)
-  if not u or not WorldMapFrame then return false end
+  if not Showable(m) or not WorldMapFrame then return false end
   if not WorldMapFrame:IsShown() then
     if InCombatLockdown and InCombatLockdown() then
       NS.Print("the game doesn't let addons open the map in combat: press M, then try again.")
@@ -798,8 +967,10 @@ function At.Focus(m, x, y, zoom)
     end
     if ToggleWorldMap then pcall(ToggleWorldMap) end
   end
-  if not WorldMapFrame:IsShown() or not At.Show(WorldMapFrame.GetMapID and WorldMapFrame:GetMapID() or m) and not At.Show(m) then return false end
-  At.Glide(u, v, zoom or 34, 0.9)
+  if not WorldMapFrame:IsShown() or not ShowFor(m) then return false end
+  local u, v = At.Spot(m, x, y)
+  if not u then return false end
+  At.Glide(u, v, isle and min(Top(), 4) or zoom or 34, 0.9)
   return true
 end
 
@@ -808,10 +979,10 @@ end
 ---------------------------------------------------------------------------
 local function CanOpen()
   local map = WorldMapFrame
-  local id = At.On() and map and map.GetMapID and map:GetMapID()
-  if not id then return nil end
+  local id = map and map.GetMapID and map:GetMapID()
+  if not (id and At.Allowed(id)) then return nil end
   -- zoomed into the game's own map (where it allows that): left alone
-  return At.Rect(id) and id or nil
+  return Showable(id) and id or nil
 end
 function At:Init()
   local map = WorldMapFrame
@@ -848,20 +1019,31 @@ function At:Init()
     end)
   end
   map:HookScript("OnHide", function() At.Hide() end)
+  map:HookScript("OnShow", function() NS.Safe("smooth map", At.OpenOnMe) end)
   if map.OnMapChanged then
     hooksecurefunc(map, "OnMapChanged", function()
       if not At.Shown() then return end
       local id = map.GetMapID and map:GetMapID()
-      if not (id and At.GlideTo(id)) then At.Hide() end
+      -- (the game settling on your own zone as the map opens: you stay in the middle)
+      if opened and id == opened.id and GetTime and GetTime() - opened.t < 0.5 then return end
+      if not (id and At.Allowed(id) and Showable(id)) then At.Hide() return end
+      local want = not OnWorld(id) and IsleFor(id) or nil
+      if (want and want.m) ~= (isle and isle.m) then -- onto the other sheet
+        if not At.Show(id) then At.Hide() end
+        return
+      end
+      if not At.GlideTo(id) then At.Hide() end
     end)
   end
   NS.On("MAP_EXPLORATION_UPDATED", function()
     for _, z in pairs(zones) do z.stale = true end
     dirty = true
   end)
-  NS.Setting("On the world map", "Smooth map", "The wheel zooms and dragging moves one seamless map of the world, in the game's own style. Off while MapUtils is on.", function() return not (NS.db and NS.db.atlas == false) end,
+  NS.Setting("On the world map", "Smooth map", "The wheel zooms and dragging moves one seamless map of the world, in the game's own style. With MapUtils on, only where MapUtils has no map (Zephras Isle).", function() return not (NS.db and NS.db.atlas == false) end,
     function(v)
       NS.db.atlas = v and true or false
       if not v then At.Hide() end
     end)
+  NS.Setting("On the world map", "Open on where you are", "M opens the smooth map with you in the middle, at your zone's size; scroll out from there. Off: the game's own map opens, as before (a turn of the wheel still brings the smooth map).", function() return not (NS.db and (NS.db.atlas == false or NS.db.atlasOnMe == false)) end,
+    function(v) NS.db.atlasOnMe = v and true or false end)
 end

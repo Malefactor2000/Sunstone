@@ -77,19 +77,19 @@ openers = {
 } },
 HUNTER = {
 start = {"Auto Shot","Raptor Strike"},
-about = {"Role: damage only, from range with a pet. The fastest class to level alone.","Runs on Mana. Needs ammo, and a pet from level 10 (feed it and keep it happy).","Up close you can't shoot: Wing Clip, Concussive Shot and Strider Kick get you away.","Leather, then mail at 40."},
+about = {"Role: damage only, from range with a pet. The fastest class to level alone.","Runs on Mana. Needs ammo, and a pet from level 10 (feed it and keep it happy).","Up close you can't shoot: Wing Clip, Concussive Shot and Strider Kick get you away.","Ammo goes in a quiver (arrows, for bows and crossbows) or an ammo pouch (bullets, for guns). It takes one of your regular bag slots: unlike a warlock's soul bag, it won't fit the reagent bag slot. In Classic it also makes you shoot faster; its tooltip says how much.","Leather, then mail at 40."},
 rot = {
 {role="solo",name="Solo and leveling (Beast Mastery)",plan="hunter-beastmastery",l1="One enemy",l2="Several enemies",
-single={{"Hunter's Mark","Before the fight."},{"","Send your pet first and let it get a hit or two in."},{"Serpent Sting","Then start shooting."},{"Summon Hawk","On cooldown: keep two hawks out."},{"Aimed Shot","On cooldown."},{"Arcane Shot","Only with Mana to spare."},{"Mend Pet","When the pet is hurt."},{"Disengage","If it turns on you."},{"Bestial Wrath/Rapid Fire","Tough enemies."},{"Feign Death","Escape: the enemy forgets you."}},
+single={{"Hunter's Mark","Before the fight."},{"","Send your pet first and let it get a hit or two in."},{"Serpent Sting","Then start shooting."},{"Summon Hawk","On cooldown: keep two hawks out."},{"Aimed Shot","On cooldown."},{"Arcane Shot","Only with Mana to spare (30% weaker since December 2026)."},{"Mend Pet","When the pet is hurt."},{"Disengage","If it turns on you."},{"Bestial Wrath/Rapid Fire","Tough enemies."},{"Feign Death","Escape: the enemy forgets you."}},
 multi={{"Multi-Shot","Instead of Aimed Shot."},{"Explosive Trap","Under the pack."},{"Volley","Big groups."},{"Freezing Trap","Put the extra one to sleep."},{"","Your pet struggles to hold a crowd: let it take the toughest."}},
 },
 {role="dps",name="Dungeon and raid damage (Marksmanship)",plan="hunter-marksmanship-raid",l1="One enemy",l2="Several enemies",
-single={{"Trueshot Aura/Aspect of the Hawk","Always on."},{"Sniper Shot","Start it as the tank pulls, then on cooldown."},{"Serpent Sting","Keep it up."},{"Aimed Shot","On cooldown."},{"Arcane Shot","On cooldown."},{"Rapid Fire","On cooldown on bosses."},{"Feign Death","If you pull the boss off the tank."},{"Tranquilizing Shot","Takes off Enrage."}},
-multi={{"Explosive Trap","Where the tank will hold them."},{"Multi-Shot","On cooldown."},{"Volley","Big packs."},{"Serpent Sting","On the ones that will live."},{"Freezing Trap","Keep one out of the fight."}},
+single={{"Trueshot Aura/Aspect of the Hawk","Always on."},{"","Pet out: since December 2026 it adds more than Lone Wolf's 15%. Send it after the tank."},{"Sniper Shot","Start it as the tank pulls, then on cooldown: untouched by the December 2026 nerfs."},{"Serpent Sting","Keep it up."},{"Aimed Shot","On cooldown."},{"Summon Hawk","On cooldown (it shares one with Arcane Shot, which lost 30%)."},{"Rapid Fire","On cooldown on bosses."},{"Feign Death","If you pull the boss off the tank."},{"Tranquilizing Shot","Takes off Enrage."}},
+multi={{"Explosive Trap","Where the tank will hold them."},{"Multi-Shot","On cooldown."},{"Volley","Big packs (30-second cooldown since December 2026)."},{"Serpent Sting","On the ones that will live."},{"Freezing Trap","Keep one out of the fight."}},
 },
 {role="dps",name="Melee weaving (Survival)",plan="hunter-survival-raid",l1="One enemy",l2="Several enemies",
-single={{"Hunter's Mark","Before the fight."},{"Immolation Trap","Where the tank will stand."},{"Aimed Shot","As the tank pulls."},{"Serpent Sting","Keep it up."},{"Arcane Shot","Then run in."},{"Raptor Strike","In melee."},{"Mongoose Bite","If it's lit."},{"Strider Kick","Kicks you back out to range: start again."},{"Rapid Fire","On cooldown."}},
-multi={{"Explosive Trap","Instead of Immolation Trap."},{"Multi-Shot","Each time you're back at range."},{"Raptor Strike/Mongoose Bite","On the way in."},{"Strider Kick","Back out."}},
+single={{"Hunter's Mark","Before the fight."},{"Immolation Trap","Where the tank will stand."},{"Aimed Shot","As the tank pulls."},{"Serpent Sting","Keep it up."},{"Arcane Shot","Then run in."},{"Raptor Strike","In melee."},{"Mongoose Bite","If it's lit."},{"Strider Kick","Kicks you back out to range: start again. Since December 2026 it shares a cooldown with Aimed Shot and Multi-Shot: one of them per trip."},{"Rapid Fire","On cooldown."}},
+multi={{"Explosive Trap","Instead of Immolation Trap."},{"Multi-Shot","Back at range, when Strider Kick isn't needed (they share a cooldown)."},{"Raptor Strike/Mongoose Bite","On the way in."},{"Strider Kick","Back out."}},
 },
 },
 macros = {
@@ -115,9 +115,9 @@ rot = {
 single={{"Instant Poison II","Keep your best poison on both weapons."},{"Stealth","Open from it when it doesn't slow you down."},{"Cheap Shot/Garrote","Cheap Shot to take less damage, Garrote for more."},{"Sinister Strike","Builds Combo Points."},{"Riposte","Whenever it lights up."},{"Shank","On cooldown: gives Energy back."},{"Slice and Dice","If there's more to kill while it lasts."},{"Eviscerate","At 5 points, or to finish."},{"Evasion","Two or more on you."},{"Kick","Stop a caster."}},
 multi={{"Blade Flurry","Your hits copy to a second enemy."},{"Evasion","Live through it."},{"Adrenaline Rush","For the long fights."},{"Gouge/Blind","Take one out of the fight."},{"Vanish","Leave."}},
 },
-{role="dps",name="Dungeon and raid damage (Combat)",plan="rogue-combat-raid",l1="One enemy",l2="Several enemies",
-single={{"Cheap Shot/Garrote","From Stealth (Ambush with daggers)."},{"Sinister Strike","Builder (Backstab with daggers, from behind)."},{"Shank","On cooldown."},{"Slice and Dice","First finisher; never let it drop."},{"Expose Armor","Long fights, if nobody else lowers armor."},{"Eviscerate","Spare points."},{"Adrenaline Rush/Blade Flurry","Together."},{"Kick","Every cast you can."},{"Feint/Vanish","If you pull it off the tank."}},
-multi={{"Blade Flurry","As soon as two stand together."},{"Adrenaline Rush","With Blade Flurry."},{"","Then the same as one target, one enemy at a time: you have no other area damage."},{"Sap","Before the pull, take one out."}},
+{role="dps",name="Dungeon and raid damage (Mutilate)",plan="rogue-mutilate-raid",l1="One enemy",l2="Several enemies",
+single={{"Deadly Poison V","Keep poisons on both weapons: Mutilate hits 50% harder on a poisoned target since December 2026."},{"Garrote","From Stealth, from behind."},{"Mutilate","Your builder: 2 Combo Points."},{"Shank","On cooldown."},{"Slice and Dice","First finisher; never let it drop."},{"Rupture","5 points on long fights (18% stronger since December 2026)."},{"Eviscerate","Spare points."},{"Cold Blood","Before a 5-point Eviscerate."},{"Kick","Every cast you can."},{"Feint/Vanish","If you pull it off the tank."}},
+multi={{"","No area damage: one enemy at a time, the tank's target first."},{"Rupture","On the big ones that will live."},{"Sap","Before the pull, take one out."}},
 },
 },
 macros = {
@@ -231,7 +231,7 @@ openers = {
 } },
 WARLOCK = {
 start = {"Demon Skin","Shadow Bolt"},
-about = {"Role: damage, from range, with a demon to fight for you. The Voidwalker tanks while you solo.","Runs on Mana and Health: Life Tap turns health into Mana, Drain Life turns it back.","Damage over time, fear, and Soul Shards (from Drain Soul) for pets and Healthstones. Cloth.","Great solo, even against elites, if you let the demon hold them."},
+about = {"Role: damage, from range, with a demon to fight for you. The Voidwalker tanks while you solo.","Runs on Mana and Health: Life Tap turns health into Mana, Drain Life turns it back.","Damage over time, fear, and Soul Shards (from Drain Soul) for pets and Healthstones. Cloth.","A soul bag for the shards fits the reagent bag slot, so it costs you none of your regular bags.","Great solo, even against elites, if you let the demon hold them."},
 rot = {
 {role="solo",name="Solo, elites and dungeons (Demonology)",plan="warlock-solo",l1="One enemy",l2="Several enemies",
 single={{"Summon Voidwalker","Send it first and let it get a hit in."},{"Searing Pain","From 25: puts Demonic Brand on its target, so its next attacks hit harder. Redo it when used up."},{"Bane of Agony","If it will live through most of it."},{"Corruption","Same."},{"Immolate","On tough ones."},{"","Wand to finish, and let the demon do its work."},{"Drain Life","When you're hurt."},{"Health Funnel","When the demon is."},{"Life Tap","Instead of drinking (it also feeds the demon with Demonic Energies)."},{"Drain Soul","Last seconds: a Soul Shard."}},

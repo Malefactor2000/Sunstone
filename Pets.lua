@@ -74,6 +74,7 @@ local function BeastRow(b, extra)
   local bits = { "Level " .. (b[3] ~= "" and b[3] or "?") .. (b.elite and ", elite" or "") .. (b.rare and ", rare" or "") }
   bits[#bits + 1] = b[4]
   local p = Place(b)
+  if b.keeps then bits[#bits + 1] = b.keeps end -- (a skill of its own that it keeps once tamed)
   if extra then bits[#bits + 1] = extra end
   local e = NS.PetPlan and NS.PetPlan.Beast(b[1])
   local f = e and e.f
@@ -463,6 +464,6 @@ function Pt.Page(token, rows)
   if token == "HUNTER" then Pt.Hunter(rows)
   elseif token == "WARLOCK" then Pt.Warlock(rows)
   else
-    rows[#rows + 1] = { t = "This class has no pet of its own", d = "Hunters tame beasts and warlocks summon demons: pick one of them on the left. (Pets that only follow you around are on Pets & Mounts.)", still = true }
+    rows[#rows + 1] = { t = "This class has no pet of its own", d = "Hunters tame beasts and warlocks summon demons: pick one of them on the left. (Pets that only follow you around are on Collections.)", still = true }
   end
 end

@@ -1,4 +1,4 @@
--- Sunstone: the Pets & Mounts tab. Every companion pet and mount there's data for: how to get it (who sells it and for
+-- Sunstone: the Collections tab. Every companion pet, mount and toy there's data for: how to get it (who sells it and for
 -- what, what drops it and how often, its quest, craft, holiday), what it takes to use it, and which ones you have.
 -- Data: CollectData.lua (Questie's Forever data, Classic's drop tables) and Questie live. What nobody has recorded yet is
 -- listed as that: nothing here guesses.
@@ -12,6 +12,7 @@ local I = "Interface\\Icons\\"
 C.MODES = {
   { "pets", "Pets", "Companion pets: how to get each one" },
   { "mounts", "Mounts", "Every mount: how to get each one" },
+  { "toys", "Toys", "Every toy in Forever: how to get each one" },
 }
 C.SHOW = { { "all", "All" }, { "miss", "Missing" }, { "got", "Got" } }
 function C.Mode()
@@ -35,7 +36,11 @@ local function Side(npc) -- "Alliance" / "Horde" when an NPC only deals with one
   if L and L.Npc then ok, f = pcall(L.Npc.Get, npc, "friendlyToFaction") end
   if ok and f == "A" then return "Alliance" elseif ok and f == "H" then return "Horde" end
 end
-local function Mine() return (UnitFactionGroup and UnitFactionGroup("player")) or "Horde" end
+local function Mine() -- "Alliance" / "Horde"; nil while a character has no side yet (then both sides show)
+  local f = UnitFactionGroup and UnitFactionGroup("player")
+  return (f == "Alliance" or f == "Horde") and f or nil
+end
+C.Mine = Mine
 
 ---------------------------------------------------------------------------
 -- Drop chances (recipes use these too)
@@ -181,7 +186,7 @@ local function Plain(n) -- "Cat Carrier (Bombay)" -> "bombay", "Reins of the Pac
   for _, p in ipairs({ "^Reins of the ", "^Horn of the ", "^Whistle of the ", "^Scroll of " }) do n = n:gsub(p, "") end
   return n:lower()
 end
-function C.Owned(e, mount)
+function C.Owned(e, mount, toy)
   local got = NS.cdb.got
   if type(got) == "table" and got[e.id] ~= nil then return got[e.id], "marked" end
   if E.Have(e.id) > 0 then return true, "bags" end
@@ -199,7 +204,11 @@ function C.Owned(e, mount)
       if ok and type(n) == "number" then return n > 0, "journal" end
     end
   end
-  if Companions()[Plain(e.n)] then return true, "journal" end
+  if toy and PlayerHasToy then -- (only its "yes" counts: a "no" from a client without toys proves nothing)
+    local ok, has = pcall(PlayerHasToy, e.id)
+    if ok and has == true then return true, "journal" end
+  end
+  if not toy and Companions()[Plain(e.n)] then return true, "journal" end
   return false
 end
 function C.Mark(e, on)
@@ -236,6 +245,20 @@ function C.Faction(e)
     end
     return side
   end
+end
+
+-- is it for this character's side? (the other side's version is listed for that side's characters instead)
+function C.ForMe(e)
+  local side, mine = C.Faction(e), Mine()
+  return not (side and mine and side ~= mine)
+end
+-- the other side's version of it, when there's one: its name
+local function TwinName(e)
+  if not e.twin then return nil end
+  for _, key in ipairs({ "toys", "mounts", "pets" }) do
+    for _, o in ipairs(List(Src()[key])) do if o.id == e.twin then return o.n end end
+  end
+  return E.ItemName(e.twin)
 end
 
 local GROUPS = { "Sold by vendors", "Drops", "Quests", "Made with a profession", "Holidays, promotions and the store", "Something you do in the world",
@@ -278,9 +301,11 @@ local function Short(e)
   return nil
 end
 
-function C.Page(e, mount)
+local function What(mount, toy) return toy and "Toy" or mount and "Mount" or "Companion pet" end
+
+function C.Page(e, mount, toy)
   local rows = {}
-  local own, how = C.Owned(e, mount)
+  local own, how = C.Owned(e, mount, toy)
   local need = {}
   if e.lv then need[#need + 1] = "level " .. e.lv end
   if e.ride then need[#need + 1] = e.ride >= 150 and "epic riding (150)" or "riding (75)" end
@@ -288,17 +313,26 @@ function C.Page(e, mount)
   rows[1] = { t = own and "You have it" or "You don't have it yet", ring = own and "good" or nil, i = e.id,
               d = (how == "journal" and "The game says so." or how == "bags" and "It's in your bags." or how == "marked" and "You marked it."
                 or "If that's wrong, mark it with the button.") .. (#need > 0 and ("\nNeeds " .. table.concat(need, ", ") .. ".") or "") .. (side and ("\n" .. side .. " only.") or "")
+                .. (TwinName(e) and ("\n" .. (side == "Horde" and "Alliance" or "Horde") .. " characters get the " .. TwinName(e) .. " instead.") or "")
                 .. (e.new and "\nNew in Forever." or ""),
               actLabel = own and "Not mine" or "Got it", act = function() C.Mark(e, not own) end }
+  if not C.ForMe(e) then -- the other side's (found in the big search): say so first, and no Got it for a character that can't have it
+    rows[1] = { t = "|cff" .. NS.HEX.warn .. side .. " only|r", i = e.id,
+                d = "This character is " .. (Mine() or "?") .. ", so this one is for a " .. side .. " character."
+                  .. (TwinName(e) and ("\nYour side gets the " .. TwinName(e) .. " instead.") or "")
+                  .. (#need > 0 and ("\nNeeds " .. table.concat(need, ", ") .. ".") or "") .. (e.new and "\nNew in Forever." or "") }
+  end
   local looks = type(_G.SunstoneLooks) == "table" and type(_G.SunstoneLooks.item) == "table" and _G.SunstoneLooks.item[e.id]
   if looks and NS.Look then
     table.insert(rows, 1, NS.Look.PicturePanel("collect", { npc = looks[1], display = looks[2] ~= 0 and looks[2] or nil, icon = NS.ItemIcon(e.id), title = e.n,
-      sub = (mount and "Mount" or "Companion pet") .. (e.new and ", new in Forever" or ""), lines = { own and "|cff" .. NS.HEX.good .. "Yours|r" or Short(e) or "" },
+      sub = What(mount, toy) .. (e.new and ", new in Forever" or ""), lines = { own and "|cff" .. NS.HEX.good .. "Yours|r" or Short(e) or "" },
       art = mount and "Interface\\TalentFrame\\WarriorArms-" or "Interface\\TalentFrame\\DruidRestoration-" }))
   end
   rows[#rows + 1] = { h = "How to get it" }
   local n0 = #rows
   if e.note then rows[#rows + 1] = { t = e.note, still = true } end
+  local said = E.Report and E.Report(e.id)
+  if said then rows[#rows + 1] = { t = "What players say", d = said, still = true } end
   -- the spots the note names (Map shows it with you, Go points the arrow): { map, x, y (0-100), what }
   for _, a in ipairs(List(e.at)) do
     local p = E.Point(a[1], a[2] / 100, a[3] / 100)
@@ -311,6 +345,8 @@ function C.Page(e, mount)
     if p then bits[1] = E.PlaceText(p) end
     local price = e.p or E.VendorPrice(e.id, id)
     if price and price > 0 then bits[#bits + 1] = NS.Money(price) .. (s and s ~= Mine() and "" or " (less with a good reputation)") end
+    local lim = E.Limited and E.Limited(e.id, id)
+    if lim then bits[#bits + 1] = lim end
     if e.rep then
       for _, f in ipairs(E.Data().factions) do
         if f.id == e.rep[1] then bits[#bits + 1] = "Needs standing with " .. f.n .. " (" .. E.StandingText(f.id) .. ")" end
@@ -332,35 +368,45 @@ function C.Page(e, mount)
     rows[#rows + 1] = { t = "Nobody has recorded where it comes from yet",
                         d = "The game's data has it, but neither Questie nor the guides know how to get it on Forever so far.", still = true }
   end
-  return { title = e.n, icon = NS.ItemIcon(e.id), rows = rows, sub = (mount and "Mount" or "Companion pet") .. (e.new and ", new in Forever" or "") }
+  return { title = e.n, icon = NS.ItemIcon(e.id), rows = rows, sub = What(mount, toy) .. (e.new and ", new in Forever" or "") }
+end
+
+local function Icon(kind)
+  if kind == "toys" then return NS.ItemIcon(21540) or I .. "INV_Misc_Bag_10" end -- (Elune's Lantern)
+  return I .. (kind == "mounts" and "Ability_Mount_RidingHorse" or "INV_Box_PetCarrier_01")
 end
 
 function C.Rows()
-  local mount = C.Mode()[1] == "mounts"
-  local list = List(mount and Src().mounts or Src().pets)
+  local kind = C.Mode()[1]
+  local mount, toy = kind == "mounts", kind == "toys"
+  local list = List(Src()[kind])
   local show, find = C.Show()[1], (C.find or ""):lower()
   local rows, groups, got, total = {}, {}, 0, 0
   for _, e in ipairs(list) do
-    local own = C.Owned(e, mount)
-    total = total + 1
-    if own then got = got + 1 end
-    local short
-    local hit = find == "" or e.n:lower():find(find, 1, true)
-    if not hit then
-      short = Short(e)
-      hit = (short and short:lower():find(find, 1, true)) or (e.note and e.note:lower():find(find, 1, true)) or (find == "new" and e.new)
-    end
-    if hit and (show == "all" or (show == "got") == own) then
-      local g = Group(e)
-      groups[g] = groups[g] or {}
-      local side = C.Faction(e)
-      table.insert(groups[g], { t = e.n, d = short or Short(e), i = e.id, ring = own and "good" or nil, dim = (side and side ~= Mine()) or nil, key = "col" .. e.id,
-                                other = (side and side ~= Mine()) and 1 or 0, page = function() return C.Page(e, mount) end })
+    if C.ForMe(e) then -- (the other side's versions are for that side's characters)
+      local own = C.Owned(e, mount, toy)
+      total = total + 1
+      if own then got = got + 1 end
+      local short
+      local hit = find == "" or e.n:lower():find(find, 1, true)
+      if not hit then
+        short = Short(e)
+        hit = (short and short:lower():find(find, 1, true)) or (e.note and e.note:lower():find(find, 1, true)) or (find == "new" and e.new)
+      end
+      if hit and (show == "all" or (show == "got") == own) then
+        local g = Group(e)
+        groups[g] = groups[g] or {}
+        local side = C.Faction(e)
+        table.insert(groups[g], { t = e.n, d = short or Short(e), i = e.id, ring = own and "good" or nil, dim = (side and side ~= Mine()) or nil, key = "col" .. e.id,
+                                  other = (side and side ~= Mine()) and 1 or 0, page = function() return C.Page(e, mount, toy) end })
+      end
     end
   end
-  rows[1] = { t = string.format("%d of %d %s", got, total, mount and "mounts" or "pets"), tex = I .. (mount and "Ability_Mount_RidingHorse" or "INV_Box_PetCarrier_01"),
-              d = "Showing " .. (show == "all" and "all of them" or show == "miss" and "the ones you're missing" or "the ones you have"), key = "colall",
-              page = function() return C.About(mount) end }
+  local mine = Mine()
+  rows[1] = { t = string.format("%d of %d %s", got, total, kind), tex = Icon(kind),
+              d = "Showing " .. (show == "all" and "all of them" or show == "miss" and "the ones you're missing" or "the ones you have")
+                .. (mine and (" for the " .. mine) or ""), key = "colall",
+              page = function() return C.About(kind) end }
   for g, name in ipairs(GROUPS) do
     local l = groups[g]
     if l then
@@ -373,24 +419,30 @@ function C.Rows()
   return rows
 end
 
-function C.About(mount)
+local TITLE = { pets = "Companion pets", mounts = "Mounts", toys = "Toys" }
+function C.About(kind)
+  kind = TITLE[kind] and kind or "pets"
+  local mount = kind == "mounts"
   local rows = {
-    { t = mount and "Mounts" or "Companion pets",
-      d = mount and "From level 40 you can ride (60% faster) after learning Riding from your race's riding trainer; epic mounts (100% faster) come at 60. Paladins and "
+    { t = TITLE[kind],
+      d = kind == "toys" and "Toys are just for fun: use one and it does something (a disguise, a sign, a swarm of bugs, a new look for your "
+        .. "campfire). The list is every toy in Forever's own files." or mount and "From level 40 you can ride (60% faster) after learning Riding from your race's riding trainer; epic mounts (100% faster) come at 60. Paladins and "
         .. "warlocks learn a mount as a class spell." or "Companions follow you around and do nothing else: they're for fun and for collecting." },
     { t = "Search box above", d = "Type part of a name, a zone, a vendor or \"new\" (new in Forever). All / Missing / Got narrows the list.", still = true },
     { t = "Green ring: you have it", d = "From the game's own list when it has one, from your bags, or marked by you (Got it on its page).", still = true },
+    { t = "Your side's only", d = "What only the other side can get isn't listed here, but the big search still finds it, marked Alliance only or Horde only. "
+        .. "Where both sides have a version (like the Tradeskill Signposts), its page names the other one.", still = true },
   }
-  local found = List(mount and Src().mountsFound or Src().petsFound)
+  local found = List(Src()[kind .. "Found"])
   if #found > 0 then
     rows[#rows + 1] = { h = "Found by players, not in the list yet" }
     for _, e in ipairs(found) do rows[#rows + 1] = { t = e[1], d = e[2], still = true } end
   end
-  local list = List(mount and Src().mountsUnknown or Src().petsUnknown)
+  local list = List(Src()[kind .. "Unknown"])
   if #list > 0 then
     rows[#rows + 1] = { h = "Seen in Forever's data, source unknown" }
     for _, n in ipairs(list) do rows[#rows + 1] = { t = n, still = true } end
     rows[#rows + 1] = { t = "Nobody has found these in the game yet", d = "They're in the game's files. Some may never be released.", still = true }
   end
-  return { title = mount and "Mounts" or "Companion pets", icon = I .. (mount and "Ability_Mount_RidingHorse" or "INV_Box_PetCarrier_01"), rows = rows }
+  return { title = TITLE[kind], icon = Icon(kind), rows = rows }
 end
