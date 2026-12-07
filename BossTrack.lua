@@ -1,5 +1,5 @@
--- Sunstone: the dungeon tracker. In a dungeon or raid, a small window lists its bosses and rares and ticks each one off as
--- it dies, with the run's time and the XP and money it has given so far. At the bottom: your account's Legacy dungeon
+-- Sunstone: the dungeon tracker. In a dungeon or raid, a small window lists its bosses and rares with their faces (the game's
+-- own portraits) and ticks each one off as it dies, graying its face, with the run's time and the XP and money it has given so far. At the bottom: your account's Legacy dungeon
 -- challenges (Novice, Experienced and Master Spelunker), read from the game's own achievements, so "done" there is what
 -- the game says, not a guess.
 -- Kills come from the game's boss-kill events, and from bosses seen dead as your target, mouseover or focus, on nameplates,
@@ -12,8 +12,10 @@ local Bt = NS.Module("BossTrack")
 NS.BossTrack = Bt
 
 local RUN_BACK = 900 -- back inside within 15 minutes (a corpse run, a repair trip): still the same run
-local WIDTH, ROW_H = 240, 15
+local WIDTH, ROW_H = 260, 15
+local FACE, FACE_H = 24, 28 -- a boss's round face, and its row
 local READY = "Interface\\RaidFrame\\ReadyCheck-Ready"
+local SKULL = "Interface\\TargetingFrame\\UI-TargetingFrame-Skull" -- a boss whose face Sunstone doesn't know
 
 local function Src() return type(_G.SunstoneDungeons) == "table" and _G.SunstoneDungeons or {} end
 local function List(t) return type(t) == "table" and t or {} end
@@ -386,6 +388,10 @@ local function Row(i)
   r.dot = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
   r.dot:SetPoint("CENTER", r.mark, "CENTER", 0, 0)
   r.dot:SetText("·")
+  r.face = r:CreateTexture(nil, "ARTWORK")
+  r.face:SetSize(FACE, FACE)
+  r.face:SetPoint("LEFT", 0, 0)
+  r.face:Hide()
   r.name = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
   r.name:SetPoint("LEFT", 18, 0)
   r.name:SetPoint("RIGHT", -40, 0)
@@ -422,11 +428,43 @@ local function Put(i, y, text, color, when, done)
   r.name:SetTextColor(color[1], color[2], color[3])
   r.when:SetText(when or "")
   r.when:SetTextColor(NS.C.dim[1], NS.C.dim[2], NS.C.dim[3])
+  r:SetHeight(ROW_H)
+  r.face:Hide()
+  r.mark:ClearAllPoints()
+  r.mark:SetSize(12, 12)
+  r.mark:SetPoint("LEFT", 2, 0)
+  r.name:ClearAllPoints()
+  r.name:SetPoint("LEFT", 18, 0)
+  r.name:SetPoint("RIGHT", -40, 0)
   r.mark:SetShown(done == true)
   r.dot:SetShown(done == false)
   r.dot:SetTextColor(NS.C.dim[1], NS.C.dim[2], NS.C.dim[3])
   r.b, r.d, r.pick, r.tip = nil, nil, nil, nil
   r:Show()
+  return r
+end
+
+-- a boss's row: its face (gray, with a tick, once it's down), name and time
+local function PutBoss(i, y, b, d, at)
+  local label = b.rare and (b.n .. "  (rare)") or b.n
+  local color = at and NS.C.good or (b.rare and NS.C.dim or NS.C.text)
+  local r = Put(i, y, label, color, at and Clock(at) or nil, at ~= nil)
+  r:SetHeight(FACE_H)
+  local Lk = NS.Look
+  r.face:SetTexCoord(0, 1, 0, 1)
+  r.face.known = Lk and Lk.Face(r.face, b.npc) or false
+  if not r.face.known then r.face:SetTexture(SKULL) end
+  if Lk then Lk.Try(r.face, "SetDesaturated", at ~= nil) end
+  r.face:SetAlpha(at and 0.5 or ((b.rare or not r.face.known) and 0.75 or 1))
+  r.face:Show()
+  r.dot:Hide()
+  r.mark:ClearAllPoints()
+  r.mark:SetSize(14, 14)
+  r.mark:SetPoint("BOTTOMRIGHT", r.face, "BOTTOMRIGHT", 4, -3)
+  r.name:ClearAllPoints()
+  r.name:SetPoint("LEFT", FACE + 7, 0)
+  r.name:SetPoint("RIGHT", -40, 0)
+  r.b, r.d = b, d
   return r
 end
 
@@ -451,7 +489,7 @@ local function Make()
 
   frame.title = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
   frame.title:SetPoint("TOPLEFT", 10, -8)
-  frame.title:SetPoint("RIGHT", -26, 0)
+  frame.title:SetPoint("RIGHT", -86, 0) -- room for "New run" and the ×
   frame.title:SetJustifyH("LEFT")
   frame.title:SetTextColor(unpack(NS.C.accent))
 
@@ -485,13 +523,18 @@ local function Make()
   frame.legacy = CreateFrame("Button", nil, frame)
   frame.legacy:SetHeight(ROW_H)
   frame.legacy.text = frame.legacy:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-  frame.legacy.text:SetAllPoints()
+  frame.legacy.text:SetPoint("TOPLEFT")
+  frame.legacy.text:SetPoint("TOPRIGHT")
   frame.legacy.text:SetJustifyH("LEFT")
+  frame.legacy.text:SetJustifyV("TOP")
+  if frame.legacy.text.SetWordWrap then frame.legacy.text:SetWordWrap(true) end
   frame.legacy:SetScript("OnEnter", function(self) LegacyTip(self) end)
   frame.legacy:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
+  -- "New run" sits in the title line, beside the ×
   frame.new = CreateFrame("Button", nil, frame)
   frame.new:SetSize(56, ROW_H)
+  frame.new:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -26, -8)
   frame.new.text = frame.new:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
   frame.new.text:SetAllPoints()
   frame.new.text:SetJustifyH("RIGHT")
@@ -544,11 +587,8 @@ function Redraw()
       local at = k[b.n]
       if not (hideDown and at) then
         n = n + 1
-        local label = b.rare and (b.n .. "  (rare)") or b.n
-        local color = at and NS.C.good or (b.rare and NS.C.dim or NS.C.text)
-        local r = Put(n, y, label, color, at and Clock(at) or nil, at ~= nil)
-        r.b, r.d = b, d
-        y = y - ROW_H
+        PutBoss(n, y, b, d, at)
+        y = y - FACE_H
         shown = shown + 1
       end
     end
@@ -569,14 +609,15 @@ function Redraw()
     frame.legacy.text:SetTextColor(unpack(here and NS.C.good or NS.C.dim))
     frame.legacy:ClearAllPoints()
     frame.legacy:SetPoint("TOPLEFT", frame, "TOPLEFT", 10, y)
-    frame.legacy:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -70, y)
+    frame.legacy:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -10, y)
+    -- the whole line, on two if it needs them (it used to be cut short beside "New run")
+    local h = math.max(ROW_H, math.ceil((frame.legacy.text:GetStringHeight() or 0) + 2))
+    frame.legacy:SetHeight(h)
     frame.legacy:Show()
+    y = y - h
   else
     frame.legacy:Hide()
   end
-  frame.new:ClearAllPoints()
-  frame.new:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -10, y)
-  y = y - ROW_H
   frame:SetHeight(-y + 8)
 end
 Bt.Redraw = function() Redraw() end

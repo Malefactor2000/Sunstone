@@ -18,8 +18,12 @@ local D
 local function Num(v) return type(v) == "number" and v == v end
 local function Str(v, n) return type(v) == "string" and NS.Clean(v, n or 60) or nil end
 
+local MergeLearned
 local function Load()
-  if D then return D end
+  if D then
+    if not D.learnedIn and MergeLearned then MergeLearned(D) end
+    return D
+  end
   local src = _G.SunstoneTravel
   D = { flight = {}, transport = {}, cross = {}, levels = {}, dungeons = {}, npcs = {} }
   if type(src) ~= "table" then return D end
@@ -56,6 +60,7 @@ local function Load()
       D.npcs[#D.npcs + 1] = { code = Str(n[1], 30), name = Str(n[2], 40) or "?", m = n[3], x = n[4], y = n[5], side = Str(n[6], 3) or "" }
     end
   end
+  if MergeLearned then MergeLearned(D) end
   return D
 end
 
@@ -924,6 +929,57 @@ function T.NearestWalk(code)
   if not best and cand[1] then best = { n = cand[1].n } end
   nearCache[key] = { t = now, r = best }
   return best
+end
+
+-- Services the lists don't have (Forever's new towns, like Valanaar's stable): when you open a stable, bank or auction house
+-- window, the one you're talking to is kept with where you stand, and from then on it's found like a listed one (Nearby, the
+-- route). Only the NPC's id (from its creature GUID, so never a player), its name from Sunstone's data, the service and the spot;
+-- nothing is sent anywhere.
+local LEARN = { PET_STABLE_SHOW = "stable", BANKFRAME_OPENED = "bank", AUCTION_HOUSE_SHOW = "auction" }
+local function Learned()
+  if not NS.db then return nil end
+  if type(NS.db.learnedSpots) ~= "table" then NS.db.learnedSpots = {} end
+  return NS.db.learnedSpots
+end
+MergeLearned = function(d)
+  local L = Learned()
+  if not L or d.learnedIn then return end
+  d.learnedIn = true
+  for _, s in ipairs(L) do
+    if type(s) == "table" and Str(s.code, 30) and Num(s.m) and Num(s.x) and Num(s.y) then
+      d.npcs[#d.npcs + 1] = { code = s.code, npc = Num(s.npc) and s.npc or nil, name = Str(s.name, 40) or "?", m = s.m, x = s.x, y = s.y, side = Str(s.side, 3) or "", learned = true }
+    end
+  end
+end
+local function Plain(v) return v ~= nil and not (issecretvalue and issecretvalue(v)) end
+function T.LearnSpot(code)
+  local d, L, here = Load(), Learned(), Here()
+  if not (L and here and code) then return nil end
+  local g = NS.GUID("npc")
+  if type(g) ~= "string" then return nil end
+  local kind, _, _, _, _, id = strsplit("-", g)
+  id = kind == "Creature" and tonumber(id)
+  if not id then return nil end
+  local E = NS.Engine
+  local name = E and E.NpcName and E.NpcName(id)
+  if type(name) ~= "string" or name:find("^NPC %d") then name = nil end
+  for _, n in ipairs(d.npcs) do
+    if n.code == code and (n.npc == id or (name and n.name == name)) then return nil end   -- listed already, or learned before
+  end
+  for _, n in ipairs(L) do
+    if type(n) == "table" and n.code == code and n.npc == id then return nil end
+  end
+  if #L >= 200 then return nil end
+  local f = UnitFactionGroup and UnitFactionGroup("npc")
+  local side = Plain(f) and (f == "Alliance" and "A" or f == "Horde" and "H") or "AH"
+  local s = { code = code, npc = id, name = name or "the one you used", m = here.m, x = math.floor(here.x * 10 + 0.5) / 10, y = math.floor(here.y * 10 + 0.5) / 10, side = side, at = time and time() or nil }
+  L[#L + 1] = s
+  d.npcs[#d.npcs + 1] = { code = s.code, npc = id, name = s.name, m = s.m, x = s.x, y = s.y, side = s.side, learned = true }
+  for k in pairs(nearCache) do nearCache[k] = nil end
+  return s
+end
+for event, code in pairs(LEARN) do
+  NS.On(event, function() NS.Safe("learnSpot", T.LearnSpot, code) end)
 end
 
 ---------------------------------------------------------------------------

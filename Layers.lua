@@ -120,7 +120,7 @@ local function Row(R, i)
         c, n = tonumber(c), tonumber(n) or 1
         local fl, mk = {}, nil
         for h in hs:gmatch("[^,]+") do
-          local v = tonumber(h:match("^%d+")) or 0
+          local v = tonumber(h:match("^%-?%d+")) or 0 -- (a floor below -200: a negative number)
           fl[#fl + 1] = v * 16 + (h:find("~", 1, true) and 1 or 0) + (h:find("^", 1, true) and 2 or 0)
                         + (h:find("!", 1, true) and 4 or 0) + (h:find("*", 1, true) and 8 or 0)
           local m = h:match("/(%x+)$")

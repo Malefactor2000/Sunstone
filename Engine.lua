@@ -42,9 +42,12 @@ E.Q = Q
 local function List(v) return type(v) == "table" and v or {} end
 
 ---------------------------------------------------------------------------
--- Long jobs run a few milliseconds per frame (never inside a pcall: they yield)
+-- Long jobs run a few milliseconds per frame (never inside a pcall: they yield). With the trail's and the route line's
+-- own slices, Sunstone's background work stays under about 4 ms of any frame (it was up to 10: a player's stutter alert
+-- caught it, 7 December 2026).
 ---------------------------------------------------------------------------
 local jobs, sliceEnd = {}, 0
+E.SLICE_MS = 2
 local function NowMs() return debugprofilestop and debugprofilestop() or GetTime() * 1000 end
 function E.Yield()
   if coroutine.running() and NowMs() > sliceEnd then coroutine.yield() end
@@ -55,7 +58,7 @@ function E.Job(key, fn, done)
   local co = coroutine.create(fn)
   jobs[key] = co
   local function Step()
-    sliceEnd = NowMs() + 5
+    sliceEnd = NowMs() + E.SLICE_MS
     local ok, res = coroutine.resume(co)
     if not ok then
       jobs[key] = nil
@@ -64,10 +67,10 @@ function E.Job(key, fn, done)
       jobs[key] = nil
       if done then NS.Safe(key, done, res) end
     else
-      C_Timer.After(0, Step)
+      C_Timer.After(0, function() NS.Safe(key, Step) end)
     end
   end
-  C_Timer.After(0, Step)
+  C_Timer.After(0, function() NS.Safe(key, Step) end)
   return true
 end
 

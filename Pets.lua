@@ -70,11 +70,52 @@ local function Far(b)
   return p and E.Minutes(E.Point(p.m, p.x, p.y)) or nil
 end
 local function Icon(name) return name and (I .. name) or nil end
+-- how a skill gets onto your pet (Beast Training is in Forever's client: spell 5149)
+local BEAST_TRAINING = "Buying a skill from a pet trainer teaches it to you, not to your pet. To give it to your pet: with your pet out, open your "
+  .. "spellbook, click Beast Training, pick the skill and click Train. It costs training points: your pet's level times (its loyalty level - 1), "
+  .. "so a newly tamed pet may have few or none until it grows more loyal (keep it fed and fighting with you). Great Stamina and Natural Armor "
+  .. "are passive: once taught, there's nothing to press."
+-- The whole of it on one page (the hunter Pets page and the Class tab's hunter Overview open it)
+local function TrainingPage()
+  local rows = {}
+  rows[#rows + 1] = { t = "Two ways to learn a pet skill", still = true,
+                      d = "You learn a skill first, then teach it to your pet. Some come from a pet trainer, the rest from wild beasts that have them." }
+  rows[#rows + 1] = { t = "From a pet trainer", tex = Icon("Ability_Hunter_BeastTraining"), still = true,
+                      d = "Growl, Great Stamina, Natural Armor and the resistances. Buying one teaches it to you, not to your pet: teach it with Beast Training (below)." }
+  rows[#rows + 1] = { t = "From a wild beast", tex = Icon("Ability_Hunter_BeastTaming"), still = true,
+                      d = "Bite, Claw, Dash and the rest: tame a beast that has the skill (each skill's page here lists them). Put your own pet in a stable first: "
+                        .. "you can only have one out, and abandoning a pet is for good. Fight with the new beast, with the skill on autocast (right-click it on the "
+                        .. "pet bar), until chat says \"You have learned a new spell\". It can take a few fights. You keep the skill after the beast is gone. "
+                        .. "That's Classic's way, and not proven on Forever yet: a player's Vuldren Alpha, tamed for its Bite rank 2, came with no skills at all "
+                        .. "(Bite 2 never showed in Beast Training). To check, open Beast Training: every skill you know is listed there." }
+  rows[#rows + 1] = { t = "Teaching it: Beast Training", tex = Icon("Ability_Hunter_BeastTraining"), still = true,
+                      d = "With the pet you want to teach out, open your spellbook, click Beast Training, pick the skill and click Train. Each rank needs your pet at a "
+                        .. "certain level (Bite rank 2: pet level 8), and its family must be able to have it." }
+  rows[#rows + 1] = { t = "Training points", still = true,
+                      d = "Your pet's level times (its loyalty level - 1). A newly tamed pet has none (loyalty 1: a player's new level-10 pet had 0): keep it "
+                        .. "fed and fighting with you and its loyalty grows. Beast Training shows how many it has, at the bottom." }
+  rows[#rows + 1] = { t = "Passive skills", still = true,
+                      d = "Great Stamina, Natural Armor and the resistances work on their own once taught: there's nothing to press." }
+  rows[#rows + 1] = { t = "Stables", still = true,
+                      d = "A stable master keeps the pets you're not using (buy a slot first). In Valanaar, the pet trainer has stables too. Search \"stable\" in Sunstone for the nearest." }
+  return { title = "How pet skills work", icon = Icon("Ability_Hunter_BeastTraining"), rows = rows, sub = "Learning, stables and Beast Training" }
+end
+Pt.TrainingPage = TrainingPage
+-- What a beast uses in the wild that no pet can learn (Classic's creature data) -> "Poison, Web", or nil
+local function Wild(npc)
+  local w = List(Src().wild)[npc]
+  return type(w) == "table" and #w > 0 and table.concat(w, ", ") or nil
+end
+Pt.Wild = Wild
 local function BeastRow(b, extra)
   local bits = { "Level " .. (b[3] ~= "" and b[3] or "?") .. (b.elite and ", elite" or "") .. (b.rare and ", rare" or "") }
   bits[#bits + 1] = b[4]
   local p = Place(b)
-  if b.keeps then bits[#bits + 1] = b.keeps end -- (a skill of its own that it keeps once tamed)
+  if b.keeps then bits[#bits + 1] = b.keeps -- (a skill of its own that it keeps once tamed)
+  elseif Wild(b[1]) then bits[#bits + 1] = "Uses in the wild: " .. Wild(b[1]) end
+  if b.note then bits[#bits + 1] = b.note end
+  local tr = NS.PetPlan and NS.PetPlan.Trait(b[1])
+  if tr then bits[#bits + 1] = string.format("Tamed: %s (attacks every %.1f s)", tr, NS.PetPlan.TraitSpeed(tr)) end
   if extra then bits[#bits + 1] = extra end
   local e = NS.PetPlan and NS.PetPlan.Beast(b[1])
   local f = e and e.f
@@ -161,9 +202,11 @@ function SkillPage(a)
     end
   end
   if a.src ~= "trainer" then
-    rows[#rows + 1] = { t = "How learning works", still = true,
+    rows[#rows + 1] = { t = "How learning works", page = TrainingPage,
                         d = "Tame a beast that has the skill and fight alongside it until the game says you learned it. Then you can teach that rank to any pet whose family "
                           .. "can have it (Beast Training), for training points." }
+  else
+    rows[#rows + 1] = { t = "How learning works", page = TrainingPage, d = BEAST_TRAINING }
   end
   return { title = a.n, icon = Icon(a.icon), rows = rows, sub = a.src == "trainer" and "From a pet trainer" or "Learned from wild beasts" }
 end
@@ -247,6 +290,122 @@ local function RarePage()
   return { title = "Rare beasts", icon = I .. "Ability_Hunter_BeastTaming", rows = rows, sub = "Hunter pets worth collecting" }
 end
 
+-- Beasts known to keep a skill of their own once tamed: the data's (a player saw it), then any Sunstone found on your own pet.
+-- A skill seen on pets of two or more families isn't a beast's own (it's something every pet gets), so it's left out.
+local function Keeps()
+  local out, at = {}, {}
+  local PP = NS.PetPlan
+  for _, f in ipairs(List(Src().families)) do
+    for _, b in ipairs(List(f.tames)) do
+      if (b.keeps or List(Src().traits)[b[1]]) and not at[b[1]] then out[#out + 1] = { b = b, fam = f.n }; at[b[1]] = out[#out] end
+    end
+  end
+  local mine = NS.db and type(NS.db.petKeeps) == "table" and NS.db.petKeeps or {}
+  local generic = PP and PP.GENERIC_PET -- (every pet was kept under Forever's shared pet ID by 2.7.2's first build: no beast to name)
+  local fams = {}
+  for id, k in pairs(mine) do
+    if id ~= generic and type(k) == "table" and type(k.s) == "table" then
+      for n in pairs(k.s) do fams[n] = fams[n] or {}; fams[n][k.fam or "?"] = true end
+    end
+  end
+  local function Families(n) local c = 0 for _ in pairs(fams[n] or {}) do c = c + 1 end return c end
+  local ids = {}
+  for npc in pairs(mine) do if type(npc) == "number" and npc ~= generic then ids[#ids + 1] = npc end end
+  table.sort(ids)
+  for _, npc in ipairs(ids) do
+    local k, names = mine[npc], {}
+    for n in pairs(type(mine[npc]) == "table" and type(mine[npc].s) == "table" and mine[npc].s or {}) do
+      if type(n) == "string" and ((PP and PP.TRAIT[n]) or Families(n) < 2) then names[#names + 1] = NS.Clean(n, 40) end
+    end
+    table.sort(names)
+    if #names > 0 then
+      local text = "Seen on your own pet: " .. table.concat(names, ", ")
+      if at[npc] then
+        at[npc].mine = text
+      else
+        local e = NS.PetPlan and NS.PetPlan.Beast(npc)
+        out[#out + 1] = { b = e and e.b or { npc, NS.Clean(k.n or "?", 60), "?", "" }, fam = k.fam or (e and e.f.n), mine = text }
+        at[npc] = out[#out]
+      end
+    end
+  end
+  return out
+end
+Pt.Keeps = Keeps
+
+-- Every wild skill and the beasts that use it, the most common first
+local function WildBy()
+  local by, order = {}, {}
+  for npc, w in pairs(List(Src().wild)) do
+    local e = type(npc) == "number" and type(w) == "table" and NS.PetPlan and NS.PetPlan.Beast(npc)
+    for _, n in ipairs(e and w or {}) do
+      if not by[n] then by[n] = {}; order[#order + 1] = n end
+      table.insert(by[n], { b = e.b, fam = e.f.n })
+    end
+  end
+  for _, list in pairs(by) do
+    table.sort(list, function(x, y)
+      local a, b = Nums(x.b[3]) or 99, Nums(y.b[3]) or 99
+      if a ~= b then return a < b end
+      return tostring(x.b[2]) < tostring(y.b[2])
+    end)
+  end
+  table.sort(order, function(a, b) if #by[a] ~= #by[b] then return #by[a] > #by[b] end return a < b end)
+  return by, order
+end
+
+local WILD_NOTE = "What it does in the wild (Classic's creature data, and what players saw on Forever). A tamed beast loses these, in Classic and "
+  .. "so far on Forever too (one found keeping its skill is listed under Special skills, Keeps it once tamed). A beast charmed for a while, like "
+  .. "the Vuldren Alpha on the hunter quest Taming the Beast, still has them."
+local function WildSkillPage(name, list)
+  local rows = { { t = name, still = true, d = string.format("%d beast%s use%s it in the wild. ", #list, #list == 1 and "" or "s", #list == 1 and "s" or "") .. WILD_NOTE } }
+  for _, x in ipairs(list) do rows[#rows + 1] = BeastRow(x.b, x.fam) end
+  return { title = name, icon = I .. "Ability_Hunter_BeastTraining", rows = rows, sub = "A wild beast's skill" }
+end
+
+local function SpecialPage()
+  local rows = {}
+  rows[1] = { t = "Special skills", still = true,
+              d = "Skills a beast has that its family can't learn. A tamed beast loses them (in Classic, and so far on Forever), but Forever's "
+                .. "attack-speed traits stay with it. A skill only counts as kept once someone has seen it on their own tamed pet, and Sunstone notes "
+                .. "any it finds on yours (have it out, out of a fight). A beast charmed for a quest still has its wild skills, so that doesn't count." }
+  local k = Keeps()
+  rows[#rows + 1] = { h = string.format("Keeps it once tamed (%d)", #k) }
+  for _, x in ipairs(k) do
+    local row = BeastRow(x.b, x.fam)
+    if x.mine then row.d = row.d .. "\n" .. x.mine end
+    rows[#rows + 1] = row
+  end
+  local PP = NS.PetPlan
+  if PP and PP.TRAIT then
+    local seen = {}
+    for _, x in ipairs(k) do local tr = PP.Trait(x.b[1]) if tr then seen[#seen + 1] = x.b[2] .. " (" .. tr .. ")" end end
+    rows[#rows + 1] = { h = "Attack speed once tamed" }
+    rows[#rows + 1] = { t = "Faster Attack and Slower Attack", tex = I .. "Ability_Hunter_RunningShot", still = true,
+                        d = "A tamed beast can come with a trait that sets how fast it attacks (the game's own numbers): Faster Attack I to VII attack "
+                          .. "17, 25, 33, 43, 54, 67 or 100% faster, every 1.7, 1.6, 1.5, 1.4, 1.3, 1.2 or 1.0 seconds instead of 2.0; Slower Attack I to "
+                          .. "III every 2.4, 2.5 or 2.7 seconds. Look for it on your pet once tamed; Sunstone notes the one yours has."
+                          .. (#seen > 0 and ("\nSeen so far: " .. table.concat(seen, ", ") .. ".") or "") }
+  end
+  local rw = {}
+  for _, b in ipairs(Rares()) do if Wild(b[1]) and not b.keeps then rw[#rw + 1] = b end end
+  if #rw > 0 then
+    rows[#rows + 1] = { h = string.format("Rare beasts with a skill of their own in the wild (%d)", #rw) }
+    for _, b in ipairs(rw) do rows[#rows + 1] = BeastRow(b, b.fam) end
+  end
+  local by, order = WildBy()
+  rows[#rows + 1] = { h = string.format("What beasts use in the wild (%d skills)", #order) }
+  rows[#rows + 1] = { t = "Wild only, as far as anyone knows", still = true, d = WILD_NOTE }
+  for _, n in ipairs(order) do
+    local list, names = by[n], {}
+    for i = 1, math.min(3, #list) do names[i] = list[i].b[2] end
+    rows[#rows + 1] = { t = n, tex = I .. "Ability_Hunter_BeastTraining",
+                        d = string.format("%d beast%s: %s%s", #list, #list == 1 and "" or "s", table.concat(names, ", "), #list > 3 and ", ..." or ""),
+                        page = function() return WildSkillPage(n, list) end }
+  end
+  return { title = "Special skills", icon = I .. "Ability_Hunter_BeastTraining", rows = rows, sub = "Hunter pets with skills of their own" }
+end
+
 local function PickPage(p)
   local L, rows, list = Level(), {}, {}
   for _, f in ipairs(List(Src().families)) do if p[3](f) then list[#list + 1] = f end end
@@ -303,6 +462,8 @@ function Pt.Hunter(rows)
   rows[#rows + 1] = { t = L < 10 and mine and "Pets come at level 10" or "Where to start", still = true,
                       d = "A hunter's taming quests start at level 10. Tame something close to your own level, keep it fed (a happy pet hits harder), and give it Growl, Great Stamina "
                         .. "and Natural Armor from a pet trainer first: those suit every pet." }
+  rows[#rows + 1] = { t = "How pet skills work", tex = Icon("Ability_Hunter_BeastTraining"), page = TrainingPage,
+                      d = "Learn from a pet trainer or by taming a beast that has the skill, then teach it with Beast Training." }
   rows[#rows + 1] = { h = "Suggestions: what do you want it for?" }
   for _, p in ipairs(PICKS) do
     local list = {}
@@ -339,9 +500,13 @@ function Pt.Hunter(rows)
       end
     end
   end
-  rows[#rows + 1] = { h = "Look it up" }
-  local nr = #Rares()
+  rows[#rows + 1] = { h = "Rare and special pets" }
+  local nr, nk, nw = #Rares(), #Keeps(), 0
+  for _ in pairs(List(Src().wild)) do nw = nw + 1 end
   rows[#rows + 1] = { t = string.format("Rare beasts (%d)", nr), tex = I .. "Ability_Hunter_BeastTaming", d = "For collectors: where each one is and why people want it", page = RarePage }
+  rows[#rows + 1] = { t = string.format("Special skills (%d)", nk), tex = I .. "Ability_Hunter_BeastTraining",
+                      d = string.format("%d known to keep a skill of their own once tamed; what %d beasts use in the wild", nk, nw), page = SpecialPage }
+  rows[#rows + 1] = { h = "Look it up" }
   rows[#rows + 1] = { t = string.format("Every family (%d)", #List(Src().families)), tex = I .. "Ability_Hunter_Pet_Cat", d = "What each is good at, eats and can learn, and where to tame one", page = FamiliesPage }
   rows[#rows + 1] = { t = string.format("Every skill (%d)", #List(Src().abilities)), tex = I .. "Ability_Hunter_BeastCall", d = "What it's for, its ranks by level, and who teaches it", page = SkillsPage }
   rows[#rows + 1] = { h = "Pet trainers" }

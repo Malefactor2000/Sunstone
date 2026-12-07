@@ -13,6 +13,8 @@ bats' and foxes' skills, training points and how many skills a pet can have: Pet
 The game's own files: which side creatures are on, where exploring counts, how Blackfathom Deeps' rooms lie, which pictures make up a zone's map (facts and
 file numbers; no pictures are shipped).
 Zone outlines (media, zones): drawn for Sunstone from which zone each patch of the game's own terrain belongs to; shapes only.
+The route's ground (NavData, LayerData, LinkData: slopes, water, floors, doors, lifts and bridges): worked out for Sunstone from the game's own terrain,
+buildings and models (facts only; none of the game's art is shipped). Which outdoor spots matter: where creatures stand, CMaNGOS classic-db.
 Campsites: facts from guides for Forever (Warcraft Tavern, wow-professions.com, Method, Gfinity, the Warcraft Wiki), in our own words.
 SimGear Forever: stat weights (GPL-3.0). ProfessionDB: recipes (MIT).
 

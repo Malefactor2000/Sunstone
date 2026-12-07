@@ -12,8 +12,29 @@ local E = NS.Engine
 -- what a quartermaster's item leads to, when the item's name doesn't say (Wowhead's Forever pages for the quests, Dec 2026)
 local SIGNS = "a sign of your choice: Alchemy, Blacksmithing, Enchanting, Engineering, Leatherworking or Tailoring"
 local ITEM_NOTE = {
+  [280347] = "A companion pet: 50 silver at Revered (a player's own find, 6 December 2026).",
   [270888] = "Starts a chain for a toy: Sign Me Up! (take the form to Elaine Compton, Redridge Mountains), then Rotgath Stonebeard by the Great Forge in Ironforge, then A Quick Craft (25 Mithril Bar, 15 Heavy Leather, 5 Goldthorn). It pays the Dwarven Tradeskill Signpost, which shows a sign for a profession you know, and " .. SIGNS .. ".",
   [270887] = "Starts a chain for a toy: Sign Me Up! (take the form to Jornah, The Barrens), then Karolek in the Kodohide Leatherworkers shop in Orgrimmar, then A Quick Craft (30 Heavy Leather, 12 Mithril Bar, 5 Goldthorn). It pays the Orcish Tradeskill Signpost, which shows a sign for a profession you know, and " .. SIGNS .. ".",
+}
+
+-- how to raise a faction, for when the quest data at hand doesn't show it (our own data has no reputation rewards; Questie's does):
+-- [faction] = { { line, more, map, x, y (0-100), quests = { { quest, reputation, name }, ... } }, ... }; a row with quests
+-- lists the ones you haven't done and goes once they're all done
+local REP_HOW = {
+  -- Nightclaw Druids, Zephras Isle: the repeatable quest is a player's own find (6 December 2026); the quests, their reputation and
+  -- what drops what are Questie's Forever data; where the cultists stand is its spawn data
+  [2758] = {
+    { "Elegael Thornpaw's quests", "One time each, about 61.8, 39.1. Commander Haalien (about 65.5, 36.3, by Vayn's cave) drops both his "
+        .. "head for The Ties That Bind and the Ripped Missive, which starts its own quest.", 2521, 61.8, 39.1,
+      quests = { { 94484, 100, "Unnerving Silence" }, { 94493, 100, "A Sacrifice in Vain" }, { 94485, 500, "Tears of the Lady" },
+                 { 94486, 500, "Feathers for Binding" }, { 94487, 500, "Unwanted and Unworthy" }, { 94488, 1000, "The Ties That Bind" },
+                 { 94489, 500, "The Wounds of Betrayal" }, { 94490, 500, "Ripped Missive" }, { 94491, 500, "The Fate of the Den" } } },
+    { "Vayn Moongaze's quest", "At the mouth of the cave, about 63.8, 36.0. It opens after Unnerving Silence and A Sacrifice in Vain.",
+      2521, 63.8, 36.0, quests = { { 93165, 1000, "Mercy Falls on Deaf Ears" } } },
+    { "More Al'Aketh Ears: +200, again and again", "Vayn Moongaze's repeatable quest, once Mercy Falls on Deaf Ears is done. Every Al'Aketh "
+        .. "cultist can drop an ear: the Stormchasers and Footsoldiers right round his cave (level 10-11), the camp south of it around "
+        .. "62-66, 50 (level 10-11), and the Preachers and Pillagers further south around 63, 64 (level 8-9).", 2521, 63.8, 36.0 },
+  },
 }
 
 F.MODES = {
@@ -80,25 +101,46 @@ local function FactionPage(f)
     rows[#rows + 1] = E.At({ t = "Quartermaster: " .. v.name, d = v.p and E.PlaceText(v.p) or "Where they stand isn't known yet." }, v.p)
   end
   local level = UnitLevel("player")
+  -- every item at each standing (no cap: Nightclaw Druids have 32 at Friendly), gear first, then recipes by profession
+  local KIND = { gear = 1, other = 2, recipe = 3 }
+  local function prof(it) local r = it[4] == "recipe" and E.Taught(it[1]); return r and r.prof or "" end
   for standing = 5, 8 do
-    local n = 0
-    for _, it in ipairs(f.i) do
-      if it[3] == standing then
-        n = n + 1
-        if n == 1 then rows[#rows + 1] = { h = E.STANDING[standing] .. (st and (st >= standing and " (you can buy these)" or "") or "") } end
-        if n <= 14 then
-          local req = E.Q("Item", it[1], "requiredLevel")
-          local price = E.VendorPrice(it[1])
-          local bits = { it[4] == "gear" and "Gear" or it[4] == "recipe" and "Recipe" or "Item" }
-          if type(req) == "number" and req > 1 then bits[#bits + 1] = "level " .. req .. (req > level and " (not yet)" or "") end
-          if price then bits[#bits + 1] = NS.Money(price) end
-          local note = ITEM_NOTE[it[1]]
-          rows[#rows + 1] = { t = it[2], i = it[1], d = table.concat(bits, ", ") .. (note and ("\n" .. note) or ""), dim = not (st and st >= standing) or nil }
-        end
-      end
+    local list = {}
+    for k, it in ipairs(f.i) do if it[3] == standing then list[#list + 1] = { it = it, k = k } end end
+    table.sort(list, function(a, b)
+      local ka, kb = KIND[a.it[4]] or 2, KIND[b.it[4]] or 2
+      if ka ~= kb then return ka < kb end
+      local pa, pb = prof(a.it), prof(b.it)
+      if pa ~= pb then return pa < pb end
+      return a.k < b.k
+    end)
+    if #list > 0 then
+      rows[#rows + 1] = { h = E.STANDING[standing] .. (st and (st >= standing and " (you can buy these)" or "") or "") .. "  (" .. #list .. ")" }
+    end
+    for _, x in ipairs(list) do
+      local it = x.it
+      local req = E.Q("Item", it[1], "requiredLevel")
+      local r = it[4] == "recipe" and E.Taught(it[1])
+      local price = E.VendorPrice(it[1]) or (r and r.p)
+      local bits = { r and (r.prof .. (r.k and r.k > 0 and (" " .. r.k) or "") .. " recipe") or it[4] == "gear" and "Gear" or it[4] == "recipe" and "Recipe" or "Item" }
+      if type(req) == "number" and req > 1 then bits[#bits + 1] = "level " .. req .. (req > level and " (not yet)" or "") end
+      if price then bits[#bits + 1] = NS.Money(price) end
+      local note = ITEM_NOTE[it[1]]
+      rows[#rows + 1] = { t = it[2], i = it[1], d = table.concat(bits, ", ") .. (note and ("\n" .. note) or ""), dim = not (st and st >= standing) or nil }
     end
   end
   rows[#rows + 1] = { h = "How to raise it" }
+  local how = REP_HOW[f.id]
+  for _, h in ipairs(how or {}) do
+    local left, sum = {}, 0
+    for _, q in ipairs(h.quests or {}) do
+      if not E.Done(q[1]) then left[#left + 1] = string.format("%s (+%d)", q[3], q[2]); sum = sum + q[2] end
+    end
+    if not h.quests or #left > 0 then
+      local d = h[2] .. (#left > 0 and string.format("\nLeft for you: %s. %d in all.", table.concat(left, ", "), sum) or "")
+      rows[#rows + 1] = E.At({ t = h[1], d = d }, h[3] and E.Point(h[3], h[4] / 100, h[5] / 100))
+    end
+  end
   local qs = QuestsFor(f.id)
   for k = 1, math.min(#qs, 10) do
     local q = qs[k]
@@ -115,7 +157,7 @@ local function FactionPage(f)
     local p = E.Nearest(E.Points("Npc", best[k].id))
     rows[#rows + 1] = E.At({ t = string.format("%s: about %d a kill", E.NpcName(best[k].id), math.floor(best[k].per + 0.5)), d = "Seen by your recorder." .. (p and (" " .. E.PlaceText(p)) or "") }, p)
   end
-  if #qs == 0 and #best == 0 then
+  if #qs == 0 and #best == 0 and not how then
     rows[#rows + 1] = { t = E.Busy("reputation quests") and "Looking for quests that raise it..." or "No quest for it that you can take right now",
                         d = "Sunstone also records the reputation your kills give, and lists it here." }
   end
@@ -159,16 +201,24 @@ end
 ---------------------------------------------------------------------------
 -- Library Books
 ---------------------------------------------------------------------------
+-- who takes the books and gives the rewards, by side (OneForAll's quest data and QuestieDB's Forever fixes: Friend of the Library)
+local LIBRARIAN = { H = { "Owen Thadd", "Undercity", 1458, 73.4, 33.0 }, A = { "Garion Wendell", "Stormwind", 1453, 48.9, 86.5 } }
+local function Librarian()
+  local l = LIBRARIAN[E.Side()] or LIBRARIAN.H
+  return l, E.Point(l[3], l[4] / 100, l[5] / 100)
+end
+F.Librarian = Librarian
+
 local function Territory(m)
   local t = E.Data().territory and E.Data().territory[m]
   return t
 end
 
 local function BooksState()
-  local turned, missing, carried = 0, {}, 0
+  local turned, missing, carried, bag = 0, {}, 0, {}
   for _, b in ipairs(E.Data().books) do
     if E.Done(b[1]) then turned = turned + 1
-    elseif b[2] > 0 and E.Have(b[2]) > 0 then carried = carried + 1
+    elseif b[2] > 0 and E.Have(b[2]) > 0 then carried = carried + 1; bag[#bag + 1] = b
     else
       local p = E.Point(b[4], b[5] / 100, b[6] / 100)
       local t = Territory(b[4])
@@ -179,7 +229,7 @@ local function BooksState()
     if (a.enemy and 1 or 0) ~= (c.enemy and 1 or 0) then return not a.enemy end
     return a.mins < c.mins
   end)
-  return turned, missing, carried
+  return turned, missing, carried, bag
 end
 
 function F.MissingBooks()
@@ -195,19 +245,38 @@ end
 local function BookPage(m)
   local b = m.b
   local rows = { E.At({ t = b[7] ~= "" and b[7] or "Where it is", d = (m.p and E.PlaceText(m.p) or "") .. (b[8] ~= "" and ("\n" .. b[8]) or "") }, m.p) }
-  if m.enemy then rows[#rows + 1] = { t = "It's in the other faction's territory", d = "Guards there attack you." } end
-  rows[#rows + 1] = { t = "Right-click the book to take it, then hand it to a librarian", i = b[2] > 0 and b[2] or nil }
+  if m.enemy then
+    rows[#rows + 1] = { t = "It's in the other faction's territory", d = "Guards there attack you, and you can't take a book while you're being attacked. You can skip it: there are enough books outside the other side's lands for every reward (Factions, Library Books)." }
+  end
+  local l, lp = Librarian()
+  rows[#rows + 1] = E.At({ t = "Right-click the book to take it, then hand it to " .. l[1] .. " in " .. l[2], d = lp and E.PlaceText(lp) or nil, i = b[2] > 0 and b[2] or nil }, lp)
   return { title = b[3], icon = "Interface\\Icons\\INV_Misc_Book_09", rows = rows, sub = "Library Book" }
 end
 
 local function BookRows()
   local rows = {}
-  local turned, missing, carried = BooksState()
+  local turned, missing, carried, bag = BooksState()
   rows[1] = { h = string.format("%d of %d turned in%s", turned, #E.Data().books, carried > 0 and string.format(", %d in your bags", carried) or "") }
+  local l, lp = Librarian()
+  rows[#rows + 1] = E.At({ t = "Hand them in to " .. l[1] .. " in " .. l[2], tex = "Interface\\Icons\\INV_Misc_Book_09",
+                           d = (lp and (E.PlaceText(lp) .. ". ") or "") .. "One at a time is fine; the rewards are his too." }, lp)
+  -- the books outside the other side's lands (with a known spot): enough for every reward, so its towns can be skipped
+  local mine, side = 0, E.Side()
+  for _, b in ipairs(E.Data().books) do
+    local t = Territory(b[4])
+    if b[5] > 0 and not (t and t ~= side) then mine = mine + 1 end
+  end
+  local most = 0
+  for _, t in ipairs(E.Data().tiers) do most = math.max(most, t[1]) end
+  if mine >= most then
+    rows[#rows + 1] = { t = "You can skip the other side's towns",
+                        d = string.format("%d of the %d books are outside %s lands, and the last reward needs %d (a few books aren't confirmed in Forever yet). Those in the other side's lands are listed last.",
+                                          mine, #E.Data().books, side == "H" and "Alliance" or "Horde", most) }
+  end
   for _, t in ipairs(E.Data().tiers) do
     local need, done = t[1], E.Done(t[2])
     rows[#rows + 1] = { t = string.format("%d books%s", need, t[4] > 1 and (", level " .. t[4]) or ""), tex = "Interface\\Icons\\INV_Misc_Book_09", key = "tier" .. need,
-                        d = done and "Claimed" or turned >= need and "Ready to claim at the librarian" or string.format("%d more", need - turned), hot = not done and turned >= need or nil,
+                        d = done and "Claimed" or turned >= need and ("Ready to claim at " .. Librarian()[1]) or string.format("%d more", need - turned), hot = not done and turned >= need or nil,
                         dim = done or nil,
                         page = function()
                           local r = { { h = "Pick one of these" } }
@@ -215,7 +284,13 @@ local function BookRows()
                           return { title = t[3], rows = r, icon = "Interface\\Icons\\INV_Misc_Book_09", sub = need .. " Library Books" }
                         end }
   end
-  if #missing > 0 then rows[#rows + 1] = { h = "Books to find, nearest first" } end
+  if #bag > 0 then
+    rows[#rows + 1] = { h = string.format("In your bags, to hand in (%d)", #bag) }
+    for _, b in ipairs(bag) do
+      rows[#rows + 1] = { t = b[3], i = b[2], d = b[7] ~= "" and ("Found at " .. b[7]) or nil }
+    end
+  end
+  if #missing > 0 then rows[#rows + 1] = { h = "Books to find, nearest first (picked up and handed-in ones are left out, here and on the map)" } end
   for _, m in ipairs(missing) do
     rows[#rows + 1] = { t = m.b[3], d = (m.enemy and "Enemy territory. " or "") .. (m.p and E.PlaceText(m.p) or m.b[7]), tex = "Interface\\Icons\\INV_Misc_Book_09",
                         dim = m.enemy or nil, key = "book" .. m.b[1], page = function() return BookPage(m) end }

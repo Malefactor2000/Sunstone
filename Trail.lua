@@ -20,7 +20,7 @@ local ARRIVED = 8
 local FAR, CLOSE = 350, 150              -- a plan made from farther than FAR is made again once you're within CLOSE
 local RETRY_SECS, RETRY_MOVED = 12, 150  -- a gray line is tried again (not sooner than this) once you're a quarter nearer or this far on
 local MIN_GAP = 1.5                      -- seconds between new plans (a destination that keeps moving)
-local BUDGET_MS = 3                      -- planning time per frame
+local BUDGET_MS = 2                      -- planning time per frame
 local GOLD, BLUE, GRAY = { 0.98, 0.78, 0.25 }, { 0.35, 0.65, 1.0 }, { 0.65, 0.65, 0.65 }
 
 local miniDots, worldDots = {}, {}
@@ -301,7 +301,7 @@ Tr.Step = Step
 function Tr.Busy() return job ~= nil end
 function Tr.Path() return path end
 local runner = CreateFrame("Frame")
-runner:SetScript("OnUpdate", Step)
+runner:SetScript("OnUpdate", function() if job then NS.Safe("trail planning", Step) end end)
 
 NS.Setting("The trail", "Dots on the minimap and map", "The way to where the arrow points, around the terrain.", function() return Enabled() end, function(v)
   NS.db.trail = v and true or false

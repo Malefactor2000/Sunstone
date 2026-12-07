@@ -473,6 +473,11 @@ end
 local function OverPage(token, rows)
   local d = Data(token)
   for _, a in ipairs(d and d.about or {}) do rows[#rows + 1] = { t = a } end
+  if token == "HUNTER" and NS.Pets and NS.Pets.TrainingPage then
+    rows[#rows + 1] = { h = "Tips" }
+    rows[#rows + 1] = { t = "How pet skills work", tex = "Interface\\Icons\\Ability_Hunter_BeastTraining", page = NS.Pets.TrainingPage,
+                        d = "Buying a skill from a pet trainer teaches it to you, not your pet: teach it with Beast Training in your spellbook. Others come from taming a beast that has them." }
+  end
   rows[#rows + 1] = { h = "Roles" }
   for _, r in ipairs(d and d.rot or {}) do
     rows[#rows + 1] = { t = r.name, d = ROLE[r.role], tex = Icon(token), page = function() return RotationPage(token, r) end }

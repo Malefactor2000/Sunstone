@@ -2,7 +2,7 @@
 ## Title: Sunstone
 ## Notes: Leveling helper: XP runs, gear upgrades for every slot, grind spots, gold, professions, factions, talent plans and the shortest quest route.
 ## Author: Malefactor2000
-## Version: 2.7.1
+## Version: 2.7.2
 ## Category: Quests
 ## X-License: GPL-3.0
 ## OptionalDeps: TomTom, Questie, QuestieDB, WellTrodden, Auctionator, ShortestPathForever
@@ -16,6 +16,7 @@ libs\HereBeDragons\HereBeDragons-2.0.lua
 libs\HereBeDragons\HereBeDragons-Pins-2.0.lua
 
 Core.lua
+Freezes.lua
 LookData.lua
 Look.lua
 Data.lua
@@ -53,6 +54,7 @@ Travel.lua
 PlacesData.lua
 Places.lua
 NavData.lua
+LinkData.lua
 LayerData.lua
 NodeData.lua
 Paths.lua

@@ -32,10 +32,10 @@ local ALL = { "Growl", "Cower", "Great Stamina", "Natural Armor", "Arcane Resist
 ---------------------------------------------------------------------------
 -- Looking things up
 ---------------------------------------------------------------------------
-local byNpc, famOf, knows, abil
+local byNpc, famOf, knows, abil, byName
 local function Index()
   if byNpc then return end
-  byNpc, famOf, knows, abil = {}, {}, {}, {}
+  byNpc, famOf, knows, abil, byName = {}, {}, {}, {}, {}
   for _, f in ipairs(List(Src().families)) do
     famOf[f.n] = f
     for _, b in ipairs(List(f.tames)) do byNpc[b[1]] = byNpc[b[1]] or { b = b, f = f } end
@@ -54,8 +54,16 @@ local function Index()
       end
     end
   end
+  for _, e in pairs(byNpc) do
+    local n = type(e.b[2]) == "string" and e.b[2]:lower()
+    if n and n ~= "" then byName[n] = byName[n] or e end
+  end
 end
 function PP.Family(name) Index() return famOf[name] end
+function PP.BeastNamed(name) -- a listed beast by its name ("Slydris"), or nil
+  Index()
+  return type(name) == "string" and byName[name:lower()] or nil
+end
 function PP.Beast(npc) -- { b = { npc, name, level, zone, map, x, y }, f = family }, also the ones you targeted
   Index()
   local e = byNpc[npc]
@@ -96,8 +104,29 @@ function PP.Reduction(armor, L) return armor / (armor + 400 + 85 * L) end -- aga
 -- your own pet's real numbers against what Sunstone works out for it: how far off the estimate is
 local function Yard() local y = NS.cdb and NS.cdb.petReal; return type(y) == "table" and y or nil end
 
--- What a pet of a family is at a level with a set of skills ({ name = true })
-function PP.Numbers(f, L, set, npc, raw)
+-- Forever's attack-speed traits (the client's own spells and text): how much faster (or slower) than the usual 2.0 seconds
+local TRAIT = { ["Faster Attack I"] = 17, ["Faster Attack II"] = 25, ["Faster Attack III"] = 33, ["Faster Attack IV"] = 43, ["Faster Attack V"] = 54,
+                ["Faster Attack VI"] = 67, ["Faster Attack VII"] = 100, ["Slower Attack I"] = -17, ["Slower Attack II"] = -20, ["Slower Attack III"] = -26 }
+PP.TRAIT = TRAIT
+function PP.TraitSpeed(name) -- "Faster Attack III" -> 1.5 (seconds between attacks)
+  local p = TRAIT[name]
+  return p and math.floor(2 / (1 + p / 100) * 10 + 0.5) / 10 or nil
+end
+-- On Forever every tamed pet's GUID carries one shared creature ID, 165189 ("Generic Hunter Pet" in the game's creature cache), not the
+-- beast it was
+local GENERIC_PET = 165189
+PP.GENERIC_PET = GENERIC_PET
+function PP.Trait(npc) -- a beast's trait once tamed: the data's (seen on a player's pet), or the one Sunstone saw on yours
+  if not npc or npc == GENERIC_PET then return nil end
+  local t = List(Src().traits)[npc]
+  if TRAIT[t or ""] then return t end
+  local k = NS.db and type(NS.db.petKeeps) == "table" and NS.db.petKeeps[npc]
+  for n in pairs(type(k) == "table" and type(k.s) == "table" and k.s or {}) do if TRAIT[n] then return n end end
+end
+
+-- What a pet of a family is at a level with a set of skills ({ name = true }); trait: the speed trait to use (false: none) in place of
+-- the beast's
+function PP.Numbers(f, L, set, npc, raw, trait)
   local base = List(Num().base)[math.max(1, math.min(60, L))] or { 1, 0, 20, 20, 20 }
   local fam = List(Num().fam)[f.n] or { 0, 0, 0 }
   local y = not raw and Yard() or nil
@@ -106,8 +135,12 @@ function PP.Numbers(f, L, set, npc, raw)
   hp, armor = hp * (y and y.hp or 1), armor * (y and y.armor or 1)
   local ap = 2 * base[3] - 20
   local hit = (L - math.floor(L / 4)) * 1.25 + math.max(0, ap) / 14 * 2
-  local dps = hit / 2 * (1 + fam[1] / 100) * (y and y.dps or 1)
-  local speed = List(Num().speed)[npc or 0] or (NS.db and type(NS.db.petSpeed) == "table" and N(NS.db.petSpeed[npc or 0])) or 2
+  -- a speed trait makes the same hits come faster (the game's own text: "Increases attack speed by 33%"), so it adds damage; a speed
+  -- from anywhere else only changes how the same damage is split into hits
+  local tr
+  if trait == nil then tr = PP.Trait(npc) elseif TRAIT[trait or ""] then tr = trait end
+  local dps = hit / 2 * (tr and (1 + TRAIT[tr] / 100) or 1) * (1 + fam[1] / 100) * (y and y.dps or 1)
+  local speed = (tr and PP.TraitSpeed(tr)) or List(Num().speed)[npc or 0] or (NS.db and type(NS.db.petSpeed) == "table" and N(NS.db.petSpeed[npc or 0])) or 2
   o.dpsCalm = dps
   o.dps, o.speed, o.hit = dps * HAPPY, speed, dps * HAPPY * speed
   -- skills
@@ -253,9 +286,107 @@ local function Note(u)
 end
 
 -- Your pet out and calm: its real numbers (they carry your talents and gear), and how far Sunstone's are off
+-- The names (and spell numbers) in your pet's spell book
+local function PetBook()
+  local out = {}
+  local function Add(name, id) if Plain(name) and type(name) == "string" and name ~= "" then out[#out + 1] = { name, N(id) } end end
+  local CS = C_SpellBook
+  local bank = Enum and Enum.SpellBookSpellBank and Enum.SpellBookSpellBank.Pet
+  if CS and CS.HasPetSpells and CS.GetSpellBookItemInfo and bank then
+    local ok, n = pcall(CS.HasPetSpells)
+    for i = 1, math.min(ok and N(n) or 0, 40) do
+      local ok2, info = pcall(CS.GetSpellBookItemInfo, i, bank)
+      if ok2 and type(info) == "table" then Add(info.name, info.spellID) end
+    end
+  elseif HasPetSpells and GetSpellBookItemName then
+    local ok, n = pcall(HasPetSpells)
+    for i = 1, math.min(ok and N(n) or 0, 40) do
+      local ok2, name = pcall(GetSpellBookItemName, i, "pet")
+      if ok2 then Add(name) end
+    end
+  end
+  return out
+end
+-- A skill on your own pet that no family learns (one the beast brought with it): kept under the beast's creature ID for the Special
+-- skills page. Pet commands and every hunter pet skill are left out.
+local COMMANDS = { Attack = true, Follow = true, Stay = true, ["Move To"] = true, Aggressive = true, Defensive = true, Passive = true, Assist = true,
+                   Dismiss = true, ["Dismiss Pet"] = true }
+-- Your pet's creature ID (the beast it was), or nil. Only a tamed pet ("Pet-" GUID): a charmed beast ("Creature-", like the 10-minute
+-- companion the hunter quest Taming the Beast's rod gives) still has its wild skills, which a tamed one doesn't keep. Forever's shared
+-- ID tells nothing, so then the beast is known only while the pet still has a listed beast's name.
+local function PetNpc()
+  local g = NS.GUID("pet")
+  if type(g) ~= "string" then return nil end
+  local kind, _, _, _, _, id = strsplit("-", g)
+  id = kind == "Pet" and tonumber(id) or nil
+  if id ~= GENERIC_PET then return id end
+  local name = UnitName and UnitName("pet")
+  local e = Plain(name) and PP.BeastNamed(name)
+  return e and e.b[1] or nil
+end
+PP.PetNpc = PetNpc
+-- The buffs on your pet, by name
+local function PetBuffs()
+  local out = {}
+  for i = 1, 40 do
+    local name
+    if C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
+      local ok, a = pcall(C_UnitAuras.GetAuraDataByIndex, "pet", i, "HELPFUL")
+      if not (ok and type(a) == "table") then break end
+      name = a.name
+    elseif UnitBuff then
+      local ok, n = pcall(UnitBuff, "pet", i)
+      if not ok or n == nil then break end
+      name = n
+    else
+      break
+    end
+    if Plain(name) and type(name) == "string" then out[#out + 1] = name end
+  end
+  return out
+end
+-- The attack-speed trait your pet has right now (in its spell book, or as a buff), or nil
+function PP.LiveTrait()
+  for _, s in ipairs(PetBook()) do if TRAIT[s[1]] then return s[1] end end
+  for _, n in ipairs(PetBuffs()) do if TRAIT[n] then return n end end
+end
+function PP.NoteKeeps(f)
+  if not (NS.db and f) then return nil end
+  if type(NS.db.petKeeps) == "table" then NS.db.petKeeps[GENERIC_PET] = nil end -- (2.7.2 kept every pet under the shared ID)
+  local npc = PetNpc()
+  if not npc then return nil end
+  Index()
+  local pet = {}
+  for n in pairs(abil) do pet[n] = true end
+  for _, n in ipairs(ALL) do pet[n] = true end
+  local found = {}
+  for _, s in ipairs(PetBook()) do
+    if not (pet[s[1]] or COMMANDS[s[1]]) then found[#found + 1] = s end
+  end
+  -- its attack-speed trait, if the game shows it as a buff on the pet rather than in its spell book
+  for _, n in ipairs(PetBuffs()) do if TRAIT[n] then found[#found + 1] = { n } end end
+  if #found == 0 then return nil end
+  local all = type(NS.db.petKeeps) == "table" and NS.db.petKeeps or {}
+  NS.db.petKeeps = all
+  local k = all[npc]
+  if type(k) ~= "table" then
+    local c = 0
+    for _ in pairs(all) do c = c + 1 end
+    if c >= 100 then return nil end
+    k = {}
+    all[npc] = k
+  end
+  local e = PP.Beast(npc)
+  k.n, k.fam = e and e.b[2] or k.n or ("a " .. f.n), f.n
+  k.s = type(k.s) == "table" and k.s or {}
+  for _, s in ipairs(found) do k.s[NS.Clean(s[1], 40)] = s[2] or true end
+  return k
+end
+
 function PP.ReadPet()
   if not (IsHunter() and UnitExists and UnitExists("pet")) or (UnitAffectingCombat and UnitAffectingCombat("pet")) then return nil end
   local f = UnitFamily("pet")
+  if f then NS.Safe("petKeeps", PP.NoteKeeps, f) end
   local L, hp = N(UnitLevel("pet")), N(UnitHealthMax("pet"))
   if not (f and L and hp and hp > 1) then return nil end
   local function Call(fn, ...) if not fn then return nil end local r = { pcall(fn, ...) } if r[1] then return unpack(r, 2) end end
@@ -272,8 +403,11 @@ function PP.ReadPet()
   lo, hi = N(lo), N(hi)
   if lo and hi and N(speed) and speed > 0 then me.dps0 = (lo + hi) / 2 / speed end
   me.happy = N(happy)
-  local o = PP.Numbers(f, L, set, nil, true)
-  local plain = PP.Numbers(f, L, {}, nil, true)
+  -- (its speed trait is the game's, not an error to correct for: the one it has now, read off the pet itself)
+  local npc, trait = PetNpc(), PP.LiveTrait() or false
+  me.trait = trait or nil
+  local o = PP.Numbers(f, L, set, npc, true, trait)
+  local plain = PP.Numbers(f, L, {}, npc, true, trait)
   local extraHp, extraAr = o.hp - plain.hp, o.armor - plain.armor
   local function Ratio(a, b) local r = a and b and b > 0 and a / b or nil; return r and r > 0.4 and r < 2.5 and r or nil end
   me.hp = Ratio(hp - extraHp, plain.hp) or 1
@@ -744,7 +878,7 @@ function PP.Rows(rows)
       if b[5] == m and b[6] then pins[#pins + 1] = { m = m, x = b[6] / 100, y = b[7] / 100, t = b[2], n = 1, state = "next", d = "Level " .. tostring(b[3]) } end
       rows[#rows + 1] = { zmap = { m = m, name = b[4], pins = pins, title = b[2] } }
       rows[#rows + 1] = { t = b[2], d = "Level " .. tostring(b[3]) .. (b.elite and ", elite" or "") .. (b.rare and ", rare: not always there" or "") .. "  ·  " .. tostring(b[4])
-                          .. (b.keeps and ("\n" .. b.keeps .. ".") or "")
+                          .. (b.keeps and ("\n" .. b.keeps .. ".") or "") .. (b.note and ("\n" .. b.note) or "")
                           .. (b.own and "\nNoted when you targeted it; not on the lists of beasts known to be tameable." or ""), face = b[1], tex = Icon(f.icon),
                           m = b[5], x = b[6] and b[6] / 100, y = b[7] and b[7] / 100 }
     else

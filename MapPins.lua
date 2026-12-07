@@ -16,7 +16,7 @@ Mp.LAYERS = {
   { "flights", "Flight masters", "Yours in gold, the ones you haven't learned yet in red.", true },
   { "boats", "Boats, zeppelins and the tram", "And where each goes.", true },
   { "doors", "Dungeon and raid doors", "With their levels.", true },
-  { "books", "Library Books", "The ones you haven't handed in.", true },
+  { "books", "Library Books", "The ones you haven't picked up or handed in (gold; red in the other side's lands).", true },
   { "levels", "Zone levels", "On the continent map.", true },
 }
 

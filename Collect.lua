@@ -262,11 +262,13 @@ local function TwinName(e)
 end
 
 local GROUPS = { "Sold by vendors", "Drops", "Quests", "Made with a profession", "Holidays, promotions and the store", "Something you do in the world",
-                 "Nobody has recorded where it comes from yet" }
+                 "Class skills", "Nobody has recorded where it comes from yet" }
 local function Group(e)
+  if e.nf then return 8 end -- (a note, but nobody has found it yet: the Snowy Wolf Pup's look-alike)
+  if e.cs then return 7 end -- (the mages' familiars)
   if e.w then return 6 end -- (like singing to the gustjumpers on Zephras Isle)
   if e.v then return 1 end -- (a vendor's, even with a line of its own: the Prairie Wolf Pup's roaming seller)
-  if e.short then return 3 end
+  if e.short and not e.d then return 3 end -- (a "Said: ..." line on a drop stays with the drops)
   if (e.d or List(Src().rate)[e.id]) and not (e.note and e.q) then return 2 end
   if e.q then return 3 end
   if e.craft then return 4 end
@@ -274,7 +276,7 @@ local function Group(e)
   if List(Src().chest)[e.id] or List(Src().inside)[e.id] then return 2 end
   local s = NS.Community and NS.Community.Sources(e.id)[1]
   if s then return s.kind == 5 and 1 or s.kind == 6 and 3 or 2 end
-  return 7
+  return 8
 end
 local function Short(e)
   if e.short then return e.short end
@@ -297,7 +299,7 @@ local function Short(e)
     return l[1] and (E.NpcName(l[1].npc) .. (l[1].p and ("  " .. C.Percent(l[1].p)) or "")) or "Found"
   elseif g == 3 then return "Quest: " .. E.QuestName(e.q[1])
   elseif g == 4 then return string.format("%s %d", e.craft[1], e.craft[2])
-  elseif g == 5 then return (e.note:match("^[^%.]+") or ""):sub(1, 70) end
+  elseif (g == 5 or g == 7) and e.note then return (e.note:match("^[^%.]+") or ""):sub(1, 70) end
   return nil
 end
 
@@ -349,7 +351,9 @@ function C.Page(e, mount, toy)
     if lim then bits[#bits + 1] = lim end
     if e.rep then
       for _, f in ipairs(E.Data().factions) do
-        if f.id == e.rep[1] then bits[#bits + 1] = "Needs standing with " .. f.n .. " (" .. E.StandingText(f.id) .. ")" end
+        if f.id == e.rep[1] then
+          bits[#bits + 1] = "Needs " .. (E.STANDING[(e.rep[2] or -1) + 1] or "standing") .. " with " .. f.n .. " (" .. E.StandingText(f.id) .. ")"
+        end
       end
     end
     rows[#rows + 1] = E.At({ t = "Sold by " .. E.NpcName(id) .. (s and ("  (" .. s .. ")") or ""), d = table.concat(bits, "\n"), dim = s and s ~= Mine() or nil }, p)

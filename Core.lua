@@ -12,7 +12,7 @@
 --     before use.
 
 local ADDON, NS = ...
-NS.version = "2.7.1"
+NS.version = "2.7.2"
 
 function NS.CharKey() return (UnitName("player") or "?") .. "-" .. (GetRealmName() or "?") end
 
@@ -37,8 +37,27 @@ function NS.Error(where, err)
     NS.Print("|cffc46148error in " .. line .. "|r  (/sun errors)")
   end
 end
+-- Sunstone's own work is timed (for /sun freezes, Freezes.lua): what ran since the game last drew a frame, how long it
+-- took in all, and the biggest piece of it (and the biggest piece inside that).
+local function NowMs() return debugprofilestop and debugprofilestop() or GetTime() * 1000 end
+local depth = 0
+NS.work = { ms = 0, top = nil, topMs = 0, inner = nil, innerMs = 0 }
+local function Spent(label, ms)
+  depth = depth - 1
+  local w = NS.work
+  if depth <= 0 then
+    depth = 0
+    w.ms = w.ms + ms
+    if ms > w.topMs then w.top, w.topMs = label, ms end
+  elseif ms > w.innerMs then
+    w.inner, w.innerMs = label, ms
+  end
+end
 function NS.Safe(where, fn, ...)
+  depth = depth + 1
+  local t0 = NowMs()
   local ok, a, b, c, d = pcall(fn, ...)
+  Spent(where, NowMs() - t0)
   if not ok then NS.Error(where, a); return nil end
   return a, b, c, d
 end
@@ -201,7 +220,10 @@ eventFrame:SetScript("OnEvent", function(_, event, ...)
   local list = handlers[event]
   if not list then return end
   for i = 1, #list do
+    depth = depth + 1
+    local t0 = NowMs()
     local ok, err = pcall(list[i], ...)
+    Spent(event, NowMs() - t0)
     if not ok then NS.Error(event, err) end
   end
 end)
@@ -404,7 +426,7 @@ function NS.Setting(group, name, about, get, set) NS.settings[#NS.settings + 1] 
 NS.commands = {}
 function NS.Command(name, help, fn) NS.commands[name] = { help = help, fn = fn } end
 
-local ORDER = { "talents", "quest", "xp", "pet", "stats", "size", "route", "skip", "list", "goal", "upgrades", "flips", "way", "arrow", "trail", "been", "pins", "tracker", "map", "minimap", "record", "sync", "markers", "go", "clear", "errors" }
+local ORDER = { "talents", "quest", "xp", "pet", "stats", "size", "route", "skip", "list", "goal", "upgrades", "flips", "way", "arrow", "trail", "been", "pins", "tracker", "map", "minimap", "record", "sync", "markers", "go", "clear", "errors", "freezes" }
 local function Help()
   NS.Print("commands (/sun or /sunstone):")
   for _, name in ipairs(ORDER) do

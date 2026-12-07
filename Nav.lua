@@ -4,7 +4,10 @@
 -- magma, slime, or no ground at all). Moves between neighbouring cells can be blocked too, by what stands on the ground
 -- (`edges`: buildings' walls, trees, rocks, fences, from the game's own collision shapes: tools/terrain/build_obstacles.py),
 -- so a way goes round a building or through its door, and between the trees. Places you've walked (Paths.lua, and Well
--- Trodden's learned paths) always count as open, which covers ramps, bridges and gates the data gets wrong.
+-- Trodden's learned paths) always count as open, which covers ramps, bridges and gates the data gets wrong. Ways the ground
+-- data can't see at all (LinkData.lua: tools/terrain/build_links.py) are moves of their own: elevators, and the bridges,
+-- walkways and tunnels that are part of a building, each from one spot on the outdoor ground to another (one mesa's top to
+-- the next, the canyon floor to the top of a lift).
 -- Positions are HereBeDragons world coordinates (x, y): x = the game's west axis, y = its north axis.
 -- Information only: this draws a line to follow. It never moves the character.
 
@@ -135,12 +138,59 @@ function N.World(gx, gy)
   return nav.origin - (gy + 0.5) * nav.cell, nav.origin - (gx + 0.5) * nav.cell
 end
 
+-- The ways the ground data can't see (LinkData.lua): per continent, { [cell key] = { { the other end's key, cost in cells,
+-- the link, from its far end }, ... } }. And the cells a bridge or a platform hangs over: having walked across up there doesn't
+-- open the cliff below (that would make a way up it).
+local linkCells, overCells = {}, {}
+local function Links(inst)
+  local L = linkCells[inst]
+  if L then return L end
+  L = {}
+  linkCells[inst] = L
+  local d = NS.LINKS and NS.LINKS.links and NS.LINKS.links[inst]
+  for _, l in ipairs(type(d) == "table" and d or {}) do
+    local n = #l
+    if n >= 6 and type(l[2]) == "number" then
+      local ax, ay = N.Cell(l[3], l[4])
+      local bx, by = N.Cell(l[n - 1], l[n])
+      local ka, kb = ax * 4096 + ay, bx * 4096 + by
+      if ka ~= kb then
+        local c = l[2] / NS.NAV.cell
+        L[ka] = L[ka] or {}
+        L[ka][#L[ka] + 1] = { kb, c, l, false }
+        L[kb] = L[kb] or {}
+        L[kb][#L[kb] + 1] = { ka, c, l, true }
+      end
+    end
+  end
+  return L
+end
+N.Links = Links
+
+local function Over(inst)
+  local o = overCells[inst]
+  if o then return o end
+  o = {}
+  overCells[inst] = o
+  local d = NS.LINKS and NS.LINKS.over and NS.LINKS.over[inst]
+  for row, s in pairs(type(d) == "table" and d or {}) do
+    if type(row) == "number" and type(s) == "string" then
+      for part in s:gmatch("[^;]+") do
+        local a, b = part:match("^(%d+)%-(%d+)$")
+        a, b = tonumber(a or part), tonumber(b or part)
+        if a and b then for c = a, b do o[row * 4096 + c] = true end end
+      end
+    end
+  end
+  return o
+end
+
 -- Where you've walked becomes open cells: Sunstone's own record, and Well Trodden's learned paths (read once per continent, a
--- little at a time).
+-- little at a time). Not under a bridge or a platform: up there is the link's way, not the ground's.
 local function BuildWalked(inst)
-  local w = {}
+  local w, over = {}, Over(inst)
   walked[inst] = w
-  if NS.Paths then NS.Paths.Each(inst, function(gx, gy) w[gx * 4096 + gy] = true end) end
+  if NS.Paths then NS.Paths.Each(inst, function(gx, gy) local k = gx * 4096 + gy if not over[k] then w[k] = true end end) end
   local maps = WellTroddenDB and WellTroddenDB.maps
   local m = maps and maps[inst]
   if not (m and m.nodes) then return end
@@ -151,7 +201,8 @@ local function BuildWalked(inst)
     local steps = max(abs(ha - ga), abs(hb - gb)) * 2 + 1
     for k = 0, steps do
       local t = k / steps
-      w[floor(ga + (ha - ga) * t + 0.5) * 4096 + floor(gb + (hb - gb) * t + 0.5)] = true
+      local key = floor(ga + (ha - ga) * t + 0.5) * 4096 + floor(gb + (hb - gb) * t + 0.5)
+      if not over[key] then w[key] = true end
     end
   end
   for id, n in pairs(m.nodes) do
@@ -170,7 +221,7 @@ local function BuildWalked(inst)
 end
 
 function N.Forget()
-  tiles, walked, edgeTiles = {}, {}, {}
+  tiles, walked, edgeTiles, linkCells, overCells = {}, {}, {}, {}, {}
 end
 
 -- Re-read the walked paths on the next plan (they grow as you walk).
@@ -262,9 +313,11 @@ N.Pocket = Pocket
 
 -- The search itself: the goal's cell, the cells' parents, how many were looked at and the cost (in cells); or nil, the
 -- reason, how many were looked at, and the cell it got nearest the goal with the parents (for a way as near as it gets).
--- `greed` above 1 heads for the goal harder: far fewer cells looked at, a way that may be a little longer.
-local function Search(inst, sx, sy, tx, ty, cap, greed, every)
+-- `greed` above 1 heads for the goal harder: far fewer cells looked at, a way that may be a little longer. `via` (optional):
+-- filled with the link each cell was reached by, when it was (an elevator, a bridge).
+local function Search(inst, sx, sy, tx, ty, cap, greed, every, via)
   if not walked[inst] then BuildWalked(inst) end
+  local links = Links(inst)
   local ax, ay = N.Cell(sx, sy)
   local bx, by = N.Cell(tx, ty)
   ax, ay = NearestOpen(inst, ax, ay, 4)
@@ -339,7 +392,22 @@ local function Search(inst, sx, sy, tx, ty, cap, greed, every)
           if not closed[nk] and (not gs[nk] or ng < gs[nk]) then
             gs[nk] = ng
             parent[nk] = k
+            if via then via[nk] = nil end
             Push(nk, ng + Octile(nx, ny, bx, by) * greed)
+          end
+        end
+      end
+      local lk = links[k] -- (an elevator, a bridge: to the other end)
+      if lk then
+        for e = 1, #lk do
+          local ln = lk[e]
+          local nk = ln[1]
+          local ng = g + ln[2]
+          if not closed[nk] and (not gs[nk] or ng < gs[nk]) then
+            gs[nk] = ng
+            parent[nk] = k
+            if via then via[nk] = ln end
+            Push(nk, ng + Octile(floor(nk / 4096), nk % 4096, bx, by) * greed)
           end
         end
       end
@@ -365,7 +433,8 @@ end
 function N.Find(inst, sx, sy, tx, ty, opts)
   if not N.Has(inst) then return nil, "no ground data for this continent" end
   opts = opts or {}
-  local goal, parent, expanded, best, bparent, bestH = Search(inst, sx, sy, tx, ty, opts.cap or N.MAX_EXPAND, opts.greed or 1.001, 600)
+  local via = {}
+  local goal, parent, expanded, best, bparent, bestH = Search(inst, sx, sy, tx, ty, opts.cap or N.MAX_EXPAND, opts.greed or 1.001, 200, via)
   local partial
   if not goal then
     if not (opts.near and best and bparent) then return nil, parent end
@@ -385,7 +454,8 @@ function N.Find(inst, sx, sy, tx, ty, opts)
   end
   local n = #cells
   for i = 1, floor(n / 2) do cells[i], cells[n - i + 1] = cells[n - i + 1], cells[i] end
-  -- keep only the turns: from each point, go straight to the farthest point still in clear view
+  -- keep only the turns: from each point, go straight to the farthest point still in clear view (but not past a link: an
+  -- elevator or a bridge keeps its own way, its ends and the bends in between)
   local pts, i = {}, 1
   local function Add(c)
     local gx, gy = floor(c / 4096), c % 4096
@@ -394,16 +464,31 @@ function N.Find(inst, sx, sy, tx, ty, opts)
   end
   Add(cells[1])
   while i < n do
-    local ix, iy = floor(cells[i] / 4096), cells[i] % 4096
-    local swim = State(inst, ix, iy) == 1
-    local j = i + 1
-    while j < n do
-      local c = cells[j + 1]
-      if not Clear(inst, ix, iy, floor(c / 4096), c % 4096, swim or State(inst, floor(c / 4096), c % 4096) == 1) then break end
-      j = j + 1
+    local hop = via[cells[i + 1]]
+    if hop then
+      local l, back = hop[3], hop[4]
+      local m = #l
+      if l[1] == "lift" then pts[#pts].note = back and "elevator down" or "elevator up" end
+      if back then
+        for q = m - 3, 5, -2 do pts[#pts + 1] = { l[q], l[q + 1], false } end
+      else
+        for q = 5, m - 3, 2 do pts[#pts + 1] = { l[q], l[q + 1], false } end
+      end
+      Add(cells[i + 1])
+      i = i + 1
+    else
+      local ix, iy = floor(cells[i] / 4096), cells[i] % 4096
+      local swim = State(inst, ix, iy) == 1
+      local j = i + 1
+      while j < n and not via[cells[j + 1]] do
+        local c = cells[j + 1]
+        if not Clear(inst, ix, iy, floor(c / 4096), c % 4096, swim or State(inst, floor(c / 4096), c % 4096) == 1) then break end
+        j = j + 1
+        yield() -- (each look can run the length of the way: on open ground that added up to a stall)
+      end
+      Add(cells[j])
+      i = j
     end
-    Add(cells[j])
-    i = j
     if #pts % 50 == 0 then yield() end
   end
   pts[1][1], pts[1][2] = sx, sy

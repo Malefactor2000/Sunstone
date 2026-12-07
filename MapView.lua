@@ -192,7 +192,7 @@ local function RunLegs()
       if ok and pts then bent[jobKey] = pts; nBent = nBent + 1 else failed[jobKey] = true end
       return
     end
-  until debugprofilestop() - t0 > 2
+  until debugprofilestop() - t0 > 1
 end
 V.RunLegs = RunLegs
 local legRunner = CreateFrame("Frame")

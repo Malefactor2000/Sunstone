@@ -170,7 +170,7 @@ local LOOSE = { item = true, npc = true, object = true } -- (thousands of these:
 local TABS = {
   { "Grind spots, XP an hour", "grind" }, { "Gold: ways to make gold, farm spots", "gold" }, { "Your bags: can I sell this?", "gold", "goldMode", "bags" }, { "Auction House, vendor flips", "gold" },
   { "Route, XP run, quest route", "route" }, { "Talents, talent plan", "talents" }, { "Gear upgrades", "upgrades" }, { "Enchants for your gear", "upgrades", "gearMode", "enchants" }, { "Item sets", "upgrades", "gearMode", "sets" },
-  { "Professions, crafting", "prof" }, { "New recipes in Forever, new patterns", "prof", "profMode", "forever" }, { "Campsite, campfire, camp objects", "guide", "guideMode", "camp" }, { "Shopping list, crafting list", "prof", "profMode", "list" }, { "Reputation", "factions" }, { "Honor, battlegrounds, PvP", "factions", "factionMode", "honor" }, { "Library Books", "factions", "factionMode", "books" },
+  { "Professions, crafting", "prof" }, { "New recipes in Forever, new patterns", "prof", "profMode", "forever" }, { "Campsite, campfire, camp objects", "guide", "guideMode", "camp" }, { "Shopping list, crafting list", "prof", "profMode", "list" }, { "Reputation", "factions" }, { "Honor, battlegrounds, PvP", "factions", "factionMode", "honor" }, { "Library Books, librarian: where to hand in books", "factions", "factionMode", "books" },
   { "Hunter pet planner", "class", "classMode", "pets" }, { "Macros", "class", "classMode", "macros" }, { "Rotations", "class", "classMode", "rot" }, { "Share your finds", "guide", "guideMode", "share" },
   { "What now?", "guide", "guideMode", "now" }, { "Settings", "guide", "guideMode", "set" }, { "Stats: what each does for you", "guide", "guideMode", "stats" }, { "Quest search", "quests" },
 }

@@ -64,6 +64,8 @@ tips = {
 [79976]="Click the rolled-up satchel next to the bag.",
 [96260]="The silk is on the Gloomrise spiders (levels 27-29) north of Skywatcher Plateau, about 34, 12. Worth it for the reward: you choose a Spidersilk Sack or a Spidersilk Pouch, and players report one of them is a 10-slot reagent bag (the window shows which). A Crystal Thread Cloak comes with it.",
 [93197]="Innkeeper Vizzie is in Everlook, Winterspring, about 61.4, 38.8. Vizzie's next quest, killing yetis, pays an 18-slot bag and a trinket that makes you run and swim faster.",
+-- The Fate of a Loved One, Zephras Isle (a player's own find, 6 December 2026)
+[94897]="The heirloom is in the hand of Resaan Nimbuswalker's dead body, about 57.1, 29.4 in the Ruins of Ban'aethal: loot him. The Abandoned Belongings box right beside him doesn't have it. Back to Ealaane Nimbuswalker, about 66.0, 74.3.",
 -- the Red Bag chain (16-slot bag; Season of Discovery's warrior Shockwave quests, open to every class on Forever), from Wowhead's guide
 [84135]="Click the Half-Buried Mech on the south coast of Tanaris, about 59.2, 91.5, twice: once to take the quest, once to finish it. You get a Guided Buoyancy Accelerant.",
 [84137]="Look out to sea for a lighthouse, drink the Guided Buoyancy Accelerant and swim toward it. Where the fatigue zone starts a small island comes into view: swim straight at it. Sebastian Jurgens is there.",
