@@ -231,6 +231,7 @@ local function QuestRows()
     if (v.xp or 0) > 0 then bits[#bits + 1] = BreakUpLargeNumbers and BreakUpLargeNumbers(v.xp) .. " XP" or (v.xp .. " XP") end
     if (v.money or 0) > 0 then bits[#bits + 1] = Coins(v.money) end
     if v.up then bits[#bits + 1] = string.format("upgrade: %s (+%.1f)", v.up.name or "?", v.up.gain or 0) end
+    if NS.XPRun and NS.XPRun.Dropping and NS.XPRun.Dropping(q.id) then bits[#bits + 1] = "not worth the time (XP & Route)" end
     local qid, off = q.id, R.Excluded and R.Excluded(q.id)
     rows[#rows + 1] = { t = (q.title or "?") .. (q.level and ("  (" .. q.level .. ")") or ""), d = table.concat(bits, "  ·  "),
                         dim = off and focus ~= qid, hot = focus == qid, ring = off and "warn" or "good", key = "ql" .. qid,
@@ -251,6 +252,10 @@ local function RouteRows()
     local on = X.On()
     rows[1] = { t = "XP run", key = "xprun", tex = X.ICON.pickup, page = X.Page, ring = on and "good" or "warn", actLabel = on and "On" or "Off", act = function() X.SetOn(not on) end,
                 d = X.Busy() and "Looking for quests around here..." or NS.cdb.route.enabled and X.Short() or "Pick up, do and hand in quests in one round" }
+    local drop = X.DropRow and X.DropRow() -- quests in your log that aren't worth the time
+    if drop then rows[#rows + 1] = drop end
+    local hub = X.HubRow and X.HubRow() -- where to go when the quests around you run out
+    if hub then rows[#rows + 1] = hub end
   end
   if NS.Party and NS.Party.On() then
     rows[#rows + 1] = { t = "Path to party is on", key = "partyon", tex = NS.Party.ICON, ring = "good", actLabel = "Off",

@@ -1283,6 +1283,7 @@ local function QuestMinutes(qid, p, inLog)
   return work + (handIn or 2), #spots
 end
 
+E.HUB_REACH = 45 -- minutes: how far out quest givers are looked at for the next quest hub
 function E.FindQuests(done)
   return E.Job("xp quests", function()
     local L = UnitLevel("player")
@@ -1323,6 +1324,9 @@ function E.FindQuests(done)
       end
     end
     table.sort(other, function(a, b) return a.mins < b.mins end)
+    -- near you (the XP run picks from these), and further out up to HUB_REACH minutes (for the next quest hub)
+    local reach, far = math.min(25, E.Reach() + 3), {}
+    local X = NS.XPRun
     for _, qid in ipairs(ids) do
       E.Yield()
       local inLog = log2[qid]
@@ -1330,9 +1334,11 @@ function E.FindQuests(done)
         local base, lvl = E.QuestXP(qid)
         lvl = lvl or E.QuestLevel(qid)
         local xp = base and E.AdjustedXP(lvl, base, L) or 0
+        local money
         if inLog and NS.Route.QuestValue then
           local v = NS.Route.QuestValue(qid)
           if v and (v.xp or 0) > 0 then xp = v.xp end
+          money = v and v.money
         end
         if xp > 0 then
           local chain = inLog and {} or E.Chain(qid)
@@ -1340,13 +1346,17 @@ function E.FindQuests(done)
             local p, who, item
             if not inLog then p, who, item = E.QuestStart(qid) end
             local trip = p and E.Minutes(p) or 0
-            if inLog or (p and not item and trip <= math.min(25, E.Reach() + 3)) then
+            if inLog or (p and not item and trip <= E.HUB_REACH) then
               local work = QuestMinutes(qid, p, inLog)
               if work then
                 local elite = E.QuestElite(qid)
                 local mins = math.max(1, trip + work * (elite and 1.6 or 1))
-                rows[#rows + 1] = { id = qid, name = E.QuestName(qid), level = lvl, xp = xp, mins = mins, rate = xp / mins, inLog = inLog and true or nil,
-                                    elite = elite, p = p, who = who }
+                -- what it's worth: the XP, and the gold and gear it gives as XP (XPRun.lua)
+                local w = X and X.Worth and X.Worth(qid, xp, money)
+                local worth = w and w.v or xp
+                local row = { id = qid, name = E.QuestName(qid), level = lvl, xp = xp, mins = mins, rate = worth / mins, inLog = inLog and true or nil,
+                              elite = elite, p = p, who = who, trip = trip, worth = worth, w = w }
+                if inLog or trip <= reach then rows[#rows + 1] = row elseif #far < 200 then far[#far + 1] = row end
               end
             end
           end
@@ -1354,7 +1364,7 @@ function E.FindQuests(done)
       end
     end
     table.sort(rows, function(a, b) return a.rate > b.rate end)
-    return { t = time(), level = L, rows = rows, other = other }
+    return { t = time(), level = L, rows = rows, other = other, far = far }
   end, function(res)
     E.cache.xp = res
     if done then done(res) end

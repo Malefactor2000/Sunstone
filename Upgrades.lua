@@ -341,6 +341,29 @@ local function EquippedScore(slots, weights, class, equipLoc)
   return worst or 0, worstSlot
 end
 
+-- What everything you wear adds up to, in the same score: an upgrade's gain against it says how much better you get
+-- (the XP run weighs quest rewards with it, XPRun.lua)
+local totalMemo
+function U.GearTotal()
+  local now = GetTime()
+  if totalMemo and now - totalMemo.t < 20 then return totalMemo.v end
+  local _, class = UnitClass("player")
+  local ok, v = pcall(function()
+    local w = Weights(class, UnitLevel("player") or 1)
+    local t = 0
+    for slot = 1, 18 do
+      local link = slot ~= 4 and GetInventoryItemLink("player", slot) -- (not the shirt)
+      if link then
+        local _, _, _, _, _, classID, subClassID = NS.GetItemInfoInstant(link)
+        t = t + (tonumber(Score(link, w, class, KindIn(classID, subClassID, slot == 17))) or 0)
+      end
+    end
+    return t
+  end)
+  totalMemo = { t = now, v = ok and v or 0 }
+  return totalMemo.v
+end
+
 ---------------------------------------------------------------------------
 -- Holding a two-hander: a one-hander or an off-hand item is weighed together with the best partner for the other hand
 -- you could easily get, not against the two-hander alone (a sword and an orb can beat a staff the sword alone can't).

@@ -1,6 +1,9 @@
 -- Sunstone: XP runs (the XP & Route tab). With picking up switched on, the route isn't only what's in your log: the quests near you that pay
 -- best for the extra time they take are picked up, done and handed in on the same round, in the shortest order. Which ones is yours to say:
 -- every quest has On / Off. New ones that open up as you hand things in join by themselves. Information only: it accepts nothing.
+-- Quests are weighed by XP with their gold and gear counted in (X.Worth); the ones in your log that aren't worth the time are left off
+-- the round and listed, and the next quest hub says where to go when these run out. Abandoning: only from its button, after the
+-- game's own "are you sure" (the user asked for it, 13 December 2026).
 
 local _, NS = ...
 local X = NS.Module("XPRun")
@@ -134,9 +137,11 @@ function X.Choose(afresh)
   E.Job("xp run", function()
     local log, L = LogIds(), UnitLevel("player") or 1
     -- what's in the log already: worth doing on this round?
-    local mine = {}
+    local mine, drop = {}, {}
+    X.judged = nil
+    for _, e in ipairs(X.Judge()) do if e.drop then drop[e.id] = true end end -- (not worth keeping: left off the round)
     for _, r in ipairs(rows) do
-      if r.inLog and not r.elite and r.mins <= 45 then mine[r.id] = true end
+      if r.inLog and not r.elite and r.mins <= 45 and not drop[r.id] then mine[r.id] = true end
     end
     for id, q in pairs(log) do if R.Finished(q) then mine[id] = true end end
     -- the round without pickups, in its order
@@ -158,7 +163,7 @@ function X.Choose(afresh)
         if nodes then
           local kills = 0
           for _, nd in ipairs(nodes) do kills = kills + (nd.kills or 0) end
-          local c = { id = r.id, nodes = nodes, xp = r.xp + kills * E.KillXP(L, math.min(L, r.level)), quest = r.xp }
+          local c = { id = r.id, nodes = nodes, xp = (r.worth or r.xp) + kills * E.KillXP(L, math.min(L, r.level)), quest = r.xp }
           cands[#cands + 1] = c
           byId[r.id] = c
         end
@@ -197,13 +202,26 @@ function X.Choose(afresh)
       if not bc or bv < floor then break end
       Take(bc, be, br)
     end
+    -- the log is what stopped it: how well the best one left out pays (a minute), so slow quests in the log can make room
+    local bestLeft
+    if #out >= room then
+      for _, c in ipairs(cands) do
+        if not c.taken then
+          E.Yield()
+          local extra = Insert(seq, c.nodes)
+          local v = c.xp / math.max(20, extra) * 60
+          if v >= floor * 60 and (not bestLeft or v > bestLeft) then bestLeft = v end
+        end
+      end
+    end
     local extra = {}
     for _, c in ipairs(cands) do if c.extra then extra[c.id] = c.extra end end
-    return { picks = out, log = mine, extra = extra, at = here }
+    return { picks = out, log = mine, extra = extra, at = here, bestLeft = bestLeft }
   end, function(res)
     if not res or not X.On() then return end
     Cfg().picks, Cfg().runLog = res.picks, res.log
-    X.extra, X.at, X.chosenAt, X.level = res.extra, res.at, GetTime(), UnitLevel("player")
+    X.extra, X.at, X.chosenAt, X.level, X.bestLeft = res.extra, res.at, GetTime(), UnitLevel("player"), res.bestLeft
+    X.judged = nil
     if Cfg().enabled then R.sig = nil; R.Compute(true) end
     R.UpdatePanel()
     if NS.Window and NS.Window.DataChanged then NS.Window.DataChanged() end
@@ -217,6 +235,480 @@ function X.Again(delay, afresh)
     if E.cache.xp then E.cache.xp.stale = true end
     NS.Safe("xp run", X.Choose, afresh)
   end)
+end
+
+---------------------------------------------------------------------------
+-- What a quest is worth. XP first, but gold and gear count too: you need the money for your training and the gear to keep
+-- killing fast. All of it in XP, so one number compares any two quests:
+--  · gold at the rate quests about your level pay XP for their money (Questie / Classic's quest data): three quarters of that while
+--    your training (now and the next few levels) costs more than you have, a quarter once you can pay for it;
+--  · a gear upgrade by how much it adds to what you wear, as a share of a level's XP;
+--  · a quest that opens a next one gets part of that one's XP.
+-- The Quests tab's route order changes the mix: XP = XP only, Rewards = gold and gear count double.
+---------------------------------------------------------------------------
+X.MONEY_SHORT = 0.75 -- money while you can't pay for your training yet
+X.MONEY_SPARE = 0.25 -- money once you can
+X.GEAR = 0.6         -- an upgrade that adds a share s to what you wear counts as GEAR x s of a level's XP (s at most a half)
+X.NEXT = 0.35        -- the share of the next quest's XP a quest that opens it gets
+X.DROP = 0.5         -- a quest in your log paying less than this share of what killing would in its time isn't worth keeping
+X.CROWD = 0.6        -- log full: one paying less than this share of the best quest left out for room isn't either
+X.HUB_R = 400        -- yards: quest givers this close together are one place
+X.LOW = 7            -- levels below you from which a quest pays only a fraction of its XP
+X.OVERSEAS = 20      -- minutes a quest on the other continent costs for the boat or zeppelin (half of there and back)
+
+-- a quest's money: Questie's database has none, so Sunstone's own (Classic's) is asked as well
+local function QuestMoney(qid)
+  local v = tonumber(E.Q("Quest", qid, "rewardMoney"))
+  local own = NS.QuestDB and NS.QuestDB.own
+  if not v and own and own.Quest then v = tonumber(own.Quest.Get(qid, "rewardMoney")) end
+  return v
+end
+X.QuestMoney = QuestMoney
+
+local rateMemo = {}
+local function CopperXP(L) -- XP per copper, in the quests about your level
+  local m = rateMemo[L]
+  if m ~= nil then return m or nil end
+  local sx, sm, n = 0, 0, 0
+  for qid, e in pairs(E.QuestXPTable() or {}) do
+    local lvl, base = type(e) == "table" and tonumber(e[1]), type(e) == "table" and tonumber(e[2])
+    if lvl and base and base > 0 and lvl >= L - 3 and lvl <= L + 3 then
+      local money = QuestMoney(qid)
+      if money and money > 0 then sx, sm, n = sx + E.AdjustedXP(lvl, base, L), sm + money, n + 1 end
+    end
+  end
+  m = n >= 8 and sm > 0 and sx > 0 and sx / sm or false
+  rateMemo[L] = m
+  return m or nil
+end
+X.CopperXP = CopperXP
+
+-- copper your training still needs (what your trainer teaches now and at your next few levels, less what you have)
+local shortMemo
+function X.Shortfall()
+  local now = GetTime()
+  if shortMemo and now - shortMemo.t < 30 then return shortMemo.v, shortMemo.need end
+  local need = 0
+  local Gd = NS.Guide
+  if Gd and Gd.Training and Gd.Cost then
+    pcall(function()
+      local t = Gd.Training()
+      need = tonumber(t.cost) or 0
+      for _, s in ipairs(t.soon or {}) do
+        local c = Gd.Cost(s[3], s[4], s[1])
+        if type(c) == "number" then need = need + c end
+      end
+    end)
+  end
+  local purse = GetMoney and tonumber(GetMoney()) or 0
+  shortMemo = { t = now, v = math.max(0, need - purse), need = need }
+  return shortMemo.v, need
+end
+
+-- the best gear upgrade among a quest's rewards (Upgrades.lua's scan)
+local upIdx, upFrom
+local function Upgrade(qid)
+  local all = NS.Upgrades and NS.Upgrades.all
+  if all ~= upFrom or not upIdx then
+    upIdx, upFrom = {}, all
+    for _, e in ipairs(all or {}) do
+      for _, q in ipairs(e.quests or {}) do
+        local id = type(q) == "table" and q.id
+        if id and (e.gain or 0) > 0 and (not upIdx[id] or e.gain > upIdx[id].gain) then upIdx[id] = e end
+      end
+    end
+  end
+  return upIdx[qid]
+end
+
+-- xp: the quest's XP for you (kills on the way may be added); money: its copper, nil = the quest data's
+-- -> { v = all of it in XP, xp, money, goldXP, gearXP, up = upgrade, nextXP, next = name of the quest it opens, short = training needs money }
+function X.Worth(qid, xp, money)
+  local L = UnitLevel("player") or 1
+  xp = tonumber(xp) or 0
+  money = (tonumber(money) or 0) > 0 and tonumber(money) or QuestMoney(qid) or 0
+  money = math.max(0, money)
+  local w = { xp = xp, money = money, goldXP = 0, gearXP = 0, nextXP = 0 }
+  local rate = money > 0 and CopperXP(L)
+  if rate then
+    local short = X.Shortfall()
+    local need = math.min(money, short)
+    w.goldXP = (need * X.MONEY_SHORT + (money - need) * X.MONEY_SPARE) * rate
+    w.short = short > 0 or nil
+  end
+  local up = Upgrade(qid)
+  if up then
+    local total = NS.Upgrades.GearTotal and NS.Upgrades.GearTotal() or 0
+    local share = math.min(0.5, up.gain / math.max(total, 3 * L + 10))
+    local level = UnitXPMax and tonumber(UnitXPMax("player")) or 0
+    w.up, w.gearXP = up, X.GEAR * share * level
+  end
+  local nxt = tonumber(E.Q("Quest", qid, "nextQuestInChain"))
+  if nxt and nxt > 0 and nxt ~= qid and not Done(nxt) then
+    local base, lvl = E.QuestXP(nxt)
+    if base and lvl and lvl <= L + 4 then
+      w.nextXP = X.NEXT * E.AdjustedXP(lvl, base, L)
+      w.next = E.QuestName(nxt)
+    end
+  end
+  local mode = R.Optimize and R.Optimize() or "all"
+  local rw = w.goldXP + w.gearXP
+  w.v = xp + w.nextXP + (mode == "xp" and 0 or mode == "rewards" and 2 * rw or rw)
+  return w
+end
+
+---------------------------------------------------------------------------
+-- The quests in your log: worth keeping? Picking up every quest you pass fills the log with ones that cost more time than they
+-- pay. Those are left off the XP run's round, and the XP & Route tab can abandon them (only when you click and say yes).
+---------------------------------------------------------------------------
+local function Progress(q) -- the share of the work still to do
+  local objs = type(q.objectives) == "table" and q.objectives or {}
+  if #objs == 0 then return 1 end
+  local left = 0
+  for _, o in ipairs(objs) do
+    if not o.finished then
+      local need, have = tonumber(o.numRequired) or 0, tonumber(o.numFulfilled) or 0
+      left = left + (need > 0 and math.max(0, need - have) / need or 1)
+    end
+  end
+  return left / #objs
+end
+
+-- seconds the route spends on a quest (its stops taken out and the walk joined up again), and the kills on them; nil = not on it
+local function OnRound(qid, here)
+  local stops = R.stops or {}
+  if #stops == 0 or not here then return nil end
+  local with, without, work, kills, mine = 0, 0, 0, 0, false
+  local a, b = here, here
+  for _, s in ipairs(stops) do
+    local q = s.node.quest
+    with = with + Walk(a, s); a = s
+    if type(q) == "table" and q.id == qid and s.node.kind ~= "sell" and s.node.kind ~= "travel" then
+      mine, work = true, work + (s.node.work or 0)
+      kills = kills + (s.node.kills or 0)
+    else
+      without = without + Walk(b, s); b = s
+    end
+  end
+  if not mine then return nil end
+  return math.max(0, with - without) + work, kills
+end
+
+local function Overseas(qid) -- its objectives or its turn-in on another continent
+  local spots = E.ObjectiveSpots(qid)
+  for _, pts in ipairs(spots or {}) do
+    local c = E.Centroid(pts)
+    if c and E.Yards(nil, c) == math.huge then return true end
+  end
+  local fin = E.Q("Quest", qid, "finishedBy")
+  for _, id in ipairs(type(fin) == "table" and type(fin[1]) == "table" and fin[1] or {}) do
+    local pt = E.Points("Npc", id)[1]
+    if pt then return E.Yards(nil, pt) == math.huge end
+  end
+  return false
+end
+
+local function Special(qid) -- class and profession quests are never called not worth it
+  local cl = tonumber(E.Q("Quest", qid, "requiredClasses"))
+  if cl and cl > 0 then return true end
+  return E.Q("Quest", qid, "requiredSkill") ~= nil
+end
+
+local function Comma(n)
+  n = math.floor(n + 0.5)
+  return BreakUpLargeNumbers and BreakUpLargeNumbers(n) or tostring(n)
+end
+local function Money(c) return NS.Money and NS.Money(math.floor((c or 0) + 0.5)) or tostring(c) end
+
+-- -> list of { id, title, level, why, kind = "slow" | "low" | "far" | "crowd" | "failed" | "group", drop = true when it's to go,
+--              kept = you said keep, xp, mins }
+function X.Judge()
+  local now = GetTime()
+  if X.judged and now - (X.judgedAt or 0) < 2 then return X.judged end
+  local L = UnitLevel("player") or 1
+  local here = R.HereNow and R.HereNow()
+  local c = E.cache.xp
+  local info = {}
+  for _, r in ipairs(c and c.rows or {}) do if r.inLog then info[r.id] = r end end
+  local perMin = KillRate() * 60
+  local keep, group = Set("keep"), Set("dropGroup")
+  local focus = type(Cfg().focus) == "table" and Cfg().focus.id
+  local goal = {}
+  local g = NS.cdb.goal
+  for _, id in ipairs(type(g) == "table" and type(g.quests) == "table" and g.quests or {}) do goal[id] = true end
+  local log, inLog = R.Quests(), {}
+  for _, q in ipairs(log) do inLog[q.id] = true end
+  for id in pairs(keep) do if not inLog[id] then keep[id] = nil end end
+  for id in pairs(group) do if not inLog[id] then group[id] = nil end end
+  local full, best = LogRoom() == 0, X.bestLeft
+  local out = {}
+  for _, q in ipairs(log) do
+    local qid, why, kind = q.id, nil, nil
+    local xp, mins, w = 0, nil, nil
+    if q.failed then
+      why, kind = "Failed: it can only be abandoned now (and taken again, if its giver offers it).", "failed"
+    elseif not (q.complete or (R.Finished and R.Finished(q))) and qid ~= focus and not goal[qid] and not Special(qid) then
+      local v = R.QuestValue(qid)
+      xp = (v.xp or 0) > 0 and v.xp or (info[qid] and info[qid].xp) or 0
+      local secs, kills = OnRound(qid, here)
+      local overseas
+      if secs then mins = secs / 60
+      elseif info[qid] then
+        mins = info[qid].mins * (0.3 + 0.7 * Progress(q))
+        overseas = Overseas(qid)
+        if overseas then mins = mins + X.OVERSEAS end
+      end
+      local killXP = (kills or 0) * E.KillXP(L, math.min(L, q.level or L))
+      w = X.Worth(qid, xp + killXP, v.money)
+      local lvl = tonumber(q.level) or E.QuestLevel(qid)
+      do
+        local rate = mins and mins > 0 and w.v / mins
+        local paid = Comma(xp) .. " XP" .. (w.money > 0 and (" and " .. Money(w.money)) or "")
+        if lvl and lvl > 0 and lvl <= L - X.LOW and not w.up then -- (far below you, unless it gives you an upgrade)
+          why, kind = string.format("%d levels below you: it pays %s now, for about %d min.", L - lvl, paid, math.floor((mins or 0) + 0.5)), "low"
+          if not mins then why = string.format("%d levels below you: it pays only %s now.", L - lvl, paid) end
+        elseif rate and rate < perMin * X.DROP then
+          why = string.format("%s for about %d min%s: killing pays about %s XP in that time.", paid, math.floor(mins + 0.5),
+                              secs and " on your round" or overseas and ", most of it getting to the other continent" or "", Comma(perMin * mins))
+          kind = "slow"
+        elseif rate and full and best and rate < best * X.CROWD then
+          why, kind = string.format("Your log is full, and quests near you pay far better for the time (%s for about %d min here).", paid, math.floor(mins + 0.5)), "crowd"
+        elseif E.QuestElite(qid) and (lvl or 0) >= L - 2 then
+          why, kind = "Elite: it needs a group, or a few more levels.", "group"
+        end
+      end
+    end
+    if why then
+      local drop
+      if kind == "group" then drop = group[qid] == true else drop = not keep[qid] end
+      out[#out + 1] = { id = qid, title = q.title or E.QuestName(qid), level = q.level, why = why, kind = kind, drop = drop, kept = not drop,
+                        xp = xp, mins = mins, w = w }
+    end
+  end
+  table.sort(out, function(a, b)
+    if a.drop ~= b.drop then return a.drop end
+    return (a.title or "") < (b.title or "")
+  end)
+  X.judged, X.judgedAt = out, now
+  return out
+end
+function X.Drops()
+  local out = {}
+  for _, e in ipairs(X.Judge()) do if e.drop then out[#out + 1] = e end end
+  return out
+end
+function X.Dropping(qid)
+  for _, e in ipairs(X.judged or {}) do if e.id == qid then return e.drop end end
+  return false
+end
+function X.KeepToggle(e)
+  if e.kind == "group" then Set("dropGroup")[e.id] = not e.drop or nil
+  else Set("keep")[e.id] = e.drop or nil end
+  X.judged = nil
+  X.Again(1)
+  if NS.Window and NS.Window.DataChanged then NS.Window.DataChanged() end
+end
+
+-- Abandoning: the game's own abandon, one quest after another, only from the button and the "are you sure" that follows
+local function AbandonOne(qid)
+  local L = C_QuestLog
+  if L and L.SetSelectedQuest and L.SetAbandonQuest and L.AbandonQuest then
+    L.SetSelectedQuest(qid); L.SetAbandonQuest(); L.AbandonQuest()
+    return true
+  end
+  local i = L and L.GetLogIndexForQuestID and L.GetLogIndexForQuestID(qid)
+  if i and SelectQuestLogEntry and SetAbandonQuest and AbandonQuest then
+    SelectQuestLogEntry(i); SetAbandonQuest(); AbandonQuest()
+    return true
+  end
+end
+function X.Abandon(ids)
+  if type(ids) ~= "table" then return end
+  local log, n = LogIds(), 0
+  for _, qid in ipairs(ids) do
+    if log[qid] then
+      local ok, did = pcall(AbandonOne, qid)
+      if ok and did then
+        n = n + 1
+        Set("noPick")[qid] = true -- (the run won't send you back for it)
+        Set("wantPick")[qid] = nil
+      end
+    end
+  end
+  C_Timer.After(2, function()
+    local still, left = LogIds(), {}
+    for _, qid in ipairs(ids) do if still[qid] then left[#left + 1] = still[qid].title or E.QuestName(qid) end end
+    local gone = #ids - #left
+    if gone > 0 then NS.Print(string.format("abandoned %d quest%s: more room for better ones.", gone, gone == 1 and "" or "s")) end
+    if #left > 0 then NS.Print("the game kept " .. table.concat(left, ", ") .. ": abandon " .. (#left == 1 and "it" or "them") .. " from your quest log (L).") end
+    X.judged = nil
+    R.sig = nil
+    if Cfg().enabled then R.Compute(true) end
+    R.UpdatePanel()
+    X.Again(2)
+    if NS.Window and NS.Window.DataChanged then NS.Window.DataChanged() end
+  end)
+  return n
+end
+function X.ConfirmAbandon(list)
+  list = list or X.Drops()
+  if #list == 0 then return end
+  local names, ids = {}, {}
+  for i, e in ipairs(list) do
+    ids[#ids + 1] = e.id
+    if i <= 12 then names[#names + 1] = e.title or ("quest " .. e.id) end
+  end
+  if #list > 12 then names[#names + 1] = string.format("and %d more", #list - 12) end
+  local text = string.format("Abandon %d quest%s? What you've done on them and their quest items are lost.\n\n%s", #list, #list == 1 and "" or "s",
+                             table.concat(names, "\n"))
+  if not (StaticPopupDialogs and StaticPopup_Show) then
+    NS.Print("can't ask first here, so nothing was abandoned.")
+    return
+  end
+  StaticPopupDialogs.SUNSTONE_ABANDON = StaticPopupDialogs.SUNSTONE_ABANDON or {
+    text = "%s", button1 = ABANDON_QUEST_ABBREV or "Abandon", button2 = CANCEL or "Cancel",
+    OnAccept = function(_, data) X.Abandon(data) end,
+    timeout = 0, whileDead = true, hideOnEscape = true, showAlert = true, preferredIndex = 3,
+  }
+  StaticPopup_Show("SUNSTONE_ABANDON", text, nil, ids)
+end
+
+local WHY = { failed = "failed", low = "far below you", slow = "slow for what it pays", crowd = "taking room from better ones", group = "elite" }
+function X.DropRow()
+  local all = X.Judge()
+  if #all == 0 then return nil end
+  local drops = X.Drops()
+  local names = {}
+  for i, e in ipairs(drops) do if i <= 4 then names[#names + 1] = e.title end end
+  if #drops > 4 then names[#names + 1] = string.format("%d more", #drops - 4) end
+  local d
+  if #drops > 0 then
+    d = table.concat(names, ", ") .. ". They pay less than half of what killing would for the time they take, or they're far below you, failed or "
+      .. "taking room from better quests. They're left off the XP run's round; Abandon drops them from your log (it asks first)."
+  else
+    d = "Everything it would drop you've chosen to keep. The list says why each one is slow."
+  end
+  return { t = #drops > 0 and string.format("%d quest%s not worth keeping", #drops, #drops == 1 and "" or "s") or "Quests you're keeping anyway",
+           key = "xpdrop", tex = I .. "INV_Misc_Note_02", ring = #drops > 0 and "warn" or "good", d = d, page = X.DropPage,
+           actLabel = #drops > 0 and "Abandon" or nil, act = #drops > 0 and function() X.ConfirmAbandon(drops) end or nil }
+end
+function X.DropPage()
+  local all, rows = X.Judge(), {}
+  local drops = X.Drops()
+  rows[1] = { t = #drops > 0 and string.format("Abandon %d quest%s", #drops, #drops == 1 and "" or "s") or "Nothing to abandon", still = true,
+              tex = I .. "INV_Misc_Note_02", ring = #drops > 0 and "warn" or "good",
+              d = #drops > 0 and "The ones marked Drop below. The game asks you to say yes first, and Sunstone won't send you back for them." or "Every quest below is marked Keep.",
+              actLabel = #drops > 0 and "Abandon" or nil, act = #drops > 0 and function() X.ConfirmAbandon(drops) end or nil }
+  for _, e in ipairs(all) do
+    rows[#rows + 1] = { t = string.format("%s (%s)", e.title or "?", e.level or "?"), d = e.why, key = "xd" .. e.id, ring = e.drop and "warn" or "good", dim = not e.drop or nil,
+                        actLabel = e.drop and "Drop" or "Keep", act = function() X.KeepToggle(e) end,
+                        page = NS.QuestFind and function() return NS.QuestFind.Page(e.id) end or nil }
+  end
+  rows[#rows + 1] = { t = "How it's judged", dim = true, still = true,
+    d = "What a quest still pays (its XP, plus its gold and gear counted as XP; see How quests are chosen on the XP run's page) against the minutes it still "
+      .. "takes: the extra time on your round if it's on it, else the way there and back. Under half of what killing creatures your level pays in that time, it isn't "
+      .. "worth it. So are quests " .. X.LOW .. " or more levels below you and failed ones; with your log full, so are ones paying far less than a quest near you that "
+      .. "needs the room. Elite ones are listed but kept unless you say Drop. Class and profession quests, ones with a gear upgrade, finished ones and the "
+      .. "one you're routing alone are never on this list." }
+  return { title = "Quests not worth keeping", icon = I .. "INV_Misc_Note_02", rows = rows, sub = "Drop or Keep each; Abandon asks first" }
+end
+
+---------------------------------------------------------------------------
+-- The next quest hub: where the quest givers for your level stand together and pay best for the trip, when this place runs out
+---------------------------------------------------------------------------
+function X.Hubs()
+  local c = E.cache.xp
+  if not c then return {} end
+  if X.hubMemo and X.hubMemo.c == c and X.hubMemo.key == X.Key() then return X.hubMemo.list end
+  local log = LogIds()
+  local all = {}
+  for _, r in ipairs(c.rows or {}) do all[#all + 1] = r end
+  for _, r in ipairs(c.far or {}) do all[#all + 1] = r end
+  table.sort(all, function(a, b) return (a.rate or 0) > (b.rate or 0) end)
+  local list = {}
+  for _, r in ipairs(all) do
+    if not r.inLog and not r.elite and r.p and not log[r.id] and not X.Never(r.id) and not Done(r.id) and not X.Picked(r.id) then
+      local hub
+      for _, h in ipairs(list) do
+        local y = E.Yards(h.p, r.p)
+        if y and y ~= math.huge and y <= X.HUB_R then hub = h; break end
+      end
+      if not hub then hub = { p = r.p, who = r.who, rows = {}, trip = r.trip or 0, v = 0, xp = 0, money = 0, work = 0, ups = 0 }; list[#list + 1] = hub end
+      if #hub.rows < X.MAX then
+        hub.rows[#hub.rows + 1] = r
+        hub.trip = math.min(hub.trip, r.trip or hub.trip)
+        hub.v, hub.xp = hub.v + (r.worth or r.xp or 0), hub.xp + (r.xp or 0)
+        hub.money = hub.money + (r.w and r.w.money or 0)
+        if r.w and r.w.up then hub.ups = hub.ups + 1 end
+        hub.work = hub.work + math.max(1, (r.mins or 1) - (r.trip or 0))
+      end
+    end
+  end
+  local out = {}
+  for _, h in ipairs(list) do
+    if #h.rows >= 3 then
+      h.mins = h.trip + h.work
+      h.rate = h.v / math.max(1, h.mins)
+      out[#out + 1] = h
+    end
+  end
+  table.sort(out, function(a, b) return a.rate > b.rate end)
+  X.hubMemo = { c = c, key = X.Key(), list = out }
+  return out
+end
+
+local function HubName(h)
+  local zone = NS.Travel and NS.Travel.MapName and NS.Travel.MapName(h.p.m) or ""
+  return (h.who and (h.who .. ", ") or "") .. zone, zone
+end
+-- the best place that isn't where you are (the run already covers the quests around you)
+function X.NextHub()
+  for _, h in ipairs(X.Hubs()) do if (h.trip or 0) >= 4 then return h end end
+end
+function X.GoHub(h)
+  local room = LogRoom() - #X.List()
+  if room <= 0 then
+    NS.Print("your quest log is full (counting what the route picks up on the way): hand in or abandon some first; XP & Route lists the ones not worth keeping.")
+    return
+  end
+  local want, n = Set("wantPick"), 0
+  for _, r in ipairs(h.rows) do
+    if n >= room then break end
+    n = n + 1
+    want[r.id] = true
+    Set("noPick")[r.id] = nil
+  end
+  if not Cfg().enabled then R.Enable(true) else R.sig = nil; R.Compute(true); R.UpdatePanel() end
+  NS.Print(string.format("the route now picks up %d quest%s at %s.", n, n == 1 and "" or "s", (HubName(h))))
+end
+function X.HubPage(h)
+  local rows = {}
+  local name = HubName(h)
+  rows[1] = { t = name, d = string.format("About %d min to get there. %d quests for your level, about %d min of work in all.", math.floor(h.trip + 0.5), #h.rows, math.floor(h.work + 0.5)),
+              m = h.p.m, x = h.p.x, y = h.p.y, still = true, actLabel = "Go", act = function() X.GoHub(h) end }
+  for _, r in ipairs(h.rows) do
+    local bits = { Comma(r.xp or 0) .. " XP" }
+    if r.w and r.w.money > 0 then bits[#bits + 1] = Money(r.w.money) end
+    if r.w and r.w.up then bits[#bits + 1] = "upgrade: " .. (r.w.up.name or "?") end
+    if r.w and r.w.next then bits[#bits + 1] = "opens " .. r.w.next end
+    bits[#bits + 1] = string.format("about %d min there", math.max(1, math.floor((r.mins or 1) - (r.trip or 0) + 0.5)))
+    if r.who then bits[#bits + 1] = r.who end
+    rows[#rows + 1] = { t = string.format("%s (%d)", r.name or E.QuestName(r.id), r.level or 0), d = table.concat(bits, "  ·  "), tex = X.ICON.pickup, still = true,
+                        page = NS.QuestFind and function() return NS.QuestFind.Page(r.id) end or nil }
+  end
+  return { title = "Next quest hub", icon = I .. "INV_Misc_Map_01", rows = rows, sub = "Go switches its quests on: the route takes you there to pick them up" }
+end
+function X.HubRow()
+  local h = X.NextHub()
+  if not h then return nil end
+  local name = HubName(h)
+  local bits = { Comma(h.xp) .. " XP" }
+  if h.money > 0 then bits[#bits + 1] = Money(h.money) end
+  if h.ups > 0 then bits[#bits + 1] = string.format("%d upgrade%s", h.ups, h.ups == 1 and "" or "s") end
+  return { t = "Next quest hub: " .. name, key = "xphub", tex = I .. "INV_Misc_Map_01", m = h.p.m, x = h.p.x, y = h.p.y, page = function() return X.HubPage(h) end,
+           d = string.format("%d quests for your level, about %d min away: %s, about %s XP an hour with the trip. For when the quests around you run out; "
+                             .. "Go has the route pick them up.", #h.rows, math.floor(h.trip + 0.5), table.concat(bits, ", "), Comma(h.xp / math.max(1, h.mins) * 60)),
+           actLabel = "Go", act = function() X.GoHub(h) end }
 end
 
 ---------------------------------------------------------------------------
@@ -355,8 +847,12 @@ function X.Page()
     rows[#rows + 1] = { t = "The route is off", d = "Switching picking up on starts it. Route on (above) starts it with just the quests in your log.", still = true }
   end
   rows[#rows + 1] = { t = "How quests are chosen", dim = true, still = true,
-    d = "By the XP they give, kills included, for the extra minutes they add to your round: walking, the work, and the way back. Each has to beat plain killing, more or less. Up to " .. X.MAX .. " at a time and no more than your log has room for; elite and "
-      .. "dungeon quests only if you switch them on yourself. When you hand something in and a new quest opens up, it's looked at too. Creature XP on its own is on the Grind tab." }
+    d = "By what they give for the extra minutes they add to your round (walking, the work, and the way back): their XP and kills, and their gold and gear "
+      .. "counted as XP. Gold counts at the rate quests your level pay XP for their money: three quarters of that while your training costs more than you have, "
+      .. "a quarter once you can pay for it; a gear upgrade by how much it adds to what you wear; a quest that opens a good next one gets part of that one's XP. "
+      .. "Each has to beat plain killing, more or less. Up to " .. X.MAX .. " at a time and no more than your log has room for; elite and "
+      .. "dungeon quests only if you switch them on yourself. When you hand something in and a new quest opens up, it's looked at too. The Quests tab's route "
+      .. "order changes the mix: XP counts XP only, Rewards counts gold and gear double. Creature XP on its own is on the Grind tab." }
   return { title = "Your round", icon = I .. "INV_Misc_Map_01", rows = rows, sub = "Pick up, do, hand in: one loop" }
 end
 
@@ -376,6 +872,9 @@ function X.Rows(rows)
     local r = info[qid] or {}
     local bits = {}
     if r.xp then bits[#bits + 1] = Comma(r.xp) .. " XP" end
+    if r.w and (r.w.money or 0) > 0 then bits[#bits + 1] = Money(r.w.money) end
+    if r.w and r.w.up then bits[#bits + 1] = "upgrade: " .. (r.w.up.name or "?") end
+    if r.w and r.w.next then bits[#bits + 1] = "opens " .. r.w.next end
     local ex = on and X.extra and X.extra[qid]
     if ex then bits[#bits + 1] = string.format("%d min more", math.max(1, math.floor(ex / 60 + 0.5)))
     elseif r.xp and r.mins then bits[#bits + 1] = string.format("about %d min", math.floor(r.mins + 0.5)) end
@@ -394,10 +893,10 @@ function X.Rows(rows)
   local more, n = {}, 0
   local log = LogIds()
   for _, r in ipairs(c and c.rows or {}) do
-    if not r.inLog and not inList[r.id] and not log[r.id] then more[#more + 1] = r.id end
+    if not r.inLog and not inList[r.id] and not log[r.id] and not X.Never(r.id) then more[#more + 1] = r.id end
   end
   if #more > 0 then
-    rows[#rows + 1] = { h = "More you could pick up, best XP for the time first" }
+    rows[#rows + 1] = { h = "More you could pick up, best for the time first" }
     for _, qid in ipairs(more) do
       n = n + 1
       if n > 16 then break end
