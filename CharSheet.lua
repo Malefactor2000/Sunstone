@@ -189,7 +189,7 @@ local function Worn(slot) return GetInventoryItemLink("player", slot) end
 local function EquipLoc(link) return link and select(4, NS.GetItemInfoInstant(link)) end
 
 -- Adds the difference of putting link into slot (nil = taking it off) to d; state of both hands counted
-function CS.AddChange(d, slot, link, plan)
+function CS.AddChange(d, slot, link, plan, main) -- main: the main hand an off-hand item would go beside (default: what you wear)
   local old = plan and plan[slot] or Worn(slot)
   for k, v in pairs(CS.Stats(old)) do
     if k ~= "w" and k ~= "dps" then d[k] = (d[k] or 0) - v end
@@ -204,6 +204,15 @@ function CS.AddChange(d, slot, link, plan)
   if slot == 16 and link and EquipLoc(link) == "INVTYPE_2HWEAPON" and Worn(17) then
     for k, v in pairs(CS.Stats(Worn(17))) do if k ~= "w" and k ~= "dps" then d[k] = (d[k] or 0) - v end end
     d.offGone = true
+  end
+  -- an off-hand item can't go beside a two-hander: trying one on takes the two-hander off
+  if slot == 17 and link then
+    main = main or Worn(16)
+    if main and EquipLoc(main) == "INVTYPE_2HWEAPON" then
+      for k, v in pairs(CS.Stats(main)) do if k ~= "w" and k ~= "dps" then d[k] = (d[k] or 0) - v end end
+      d.weapons = d.weapons or {}
+      d.weapons[16] = { CS.Stats(main), {} }
+    end
   end
   return d
 end
@@ -606,6 +615,16 @@ end
 CS.plan = {}
 function CS.Try(slot, link)
   if CS.plan[slot] == link then CS.plan[slot] = nil else CS.plan[slot] = link end
+  -- holding a two-hander, a one-hander or an off-hand item is tried with the best partner you could easily get for the
+  -- other hand (Upgrades.lua), so you see the pair against the two-hander
+  local other = slot == 16 and 17 or slot == 17 and 16 or nil
+  local main = CS.plan[16] or Worn(16)
+  if CS.plan[slot] == link and other and not CS.plan[other] and (slot == 17 and main and EquipLoc(main) == "INVTYPE_2HWEAPON"
+     or slot == 16 and not Worn(17) and Worn(16) and EquipLoc(Worn(16)) == "INVTYPE_2HWEAPON") and U.PartnerFor then
+    local id = tonumber(tostring(link):match("item:(%d+)"))
+    local p = U.PartnerFor(id, EquipLoc(link))
+    if p and p.link then CS.plan[other] = p.link end
+  end
   CS.dress = true
 end
 function CS.EnemyLevel() return math.max(1, math.min(63, N(CS.enemyLevel) or Level())) end
@@ -613,7 +632,7 @@ function CS.State()
   local s0 = CS.Live()
   if not next(CS.plan) then return s0, s0 end
   local d = {}
-  for slot, link in pairs(CS.plan) do CS.AddChange(d, slot, link) end
+  for slot, link in pairs(CS.plan) do CS.AddChange(d, slot, link, nil, slot == 17 and (CS.plan[16] or Worn(16)) or nil) end
   return s0, CS.With(s0, d)
 end
 

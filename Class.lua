@@ -151,6 +151,7 @@ local function GearPage(token, rows)
     if state == "known" then bits[1] = "You know it." end
     if l[2] and l[2] > 1 then bits[#bits + 1] = "From level " .. l[2] .. "." end
     if l[3] then bits[#bits + 1] = l[3] .. "." end
+    if token == "HUNTER" and l[1] == 16 then bits[#bits + 1] = "A hunter's shots, Auto Shot too, need a bow, gun or crossbow." end
     if m then bits[#bits + 1] = m.name .. ", " .. m.city .. "." .. (state ~= "known" and (" " .. E.PlaceText(m.p)) or "") end
     rows[#rows + 1] = E.At({ t = name[l[1]] or "?", d = table.concat(bits, " "), dim = state == "known" or nil }, state ~= "known" and m and m.p or nil)
   end
@@ -470,6 +471,136 @@ local function MacrosPage(token, rows)
   end
   rows[#rows + 1] = { t = "What a macro can't do", d = "One press casts one spell: it can't watch cooldowns, health or buffs for you. If a sequence stops on a spell that won't go off (no target, out of range), it waits there until it does or resets.", dim = true, still = true }
 end
+---------------------------------------------------------------------------
+-- Class quests: each class's quest chains for its spells, demons, mounts, totems, forms and weapons (GuideData.lua's
+-- milestones, the same list the Guide's What now? uses). Yours: where to go next, and what's done. Another class's: the
+-- quests for your faction (all of them if your faction has none).
+---------------------------------------------------------------------------
+local function Milestones(token)
+  local g = type(_G.SunstoneGuide) == "table" and _G.SunstoneGuide.milestones
+  return type(g) == "table" and type(g[token]) == "table" and g[token] or {}
+end
+local function Knows(token, name)
+  local s = Spells(token)[name]
+  if not (s and s.id) then return false end
+  for _, fn in ipairs({ IsPlayerSpell or false, IsSpellKnown or false }) do
+    if fn then
+      local ok, v = pcall(fn, s.id)
+      if ok and v == true then return true end
+    end
+  end
+  return false
+end
+local function SideOK(q)
+  local d = E.Data().quests[q]
+  local side = d and d[4]
+  if side == "A" or side == "H" then return side == E.Side() end
+  local mask = E.Q("Quest", q, "requiredRaces")
+  return not (type(mask) == "number" and mask == 1099511627776) -- (our own data's mark for the other side)
+end
+-- The quests of one milestone for this character (or, for another class, for this faction)
+local function MilestoneQuests(token, m)
+  local mine, out = token == Mine(), {}
+  for _, q in ipairs(m[4] or {}) do
+    if (mine and E.QuestOK(q)) or (not mine and SideOK(q)) then out[#out + 1] = q end
+  end
+  if #out == 0 and not mine then for _, q in ipairs(m[4] or {}) do out[#out + 1] = q end end
+  -- in the order you do them: after every quest of the list that leads to it
+  local inList, depth, pos = {}, {}, {}
+  for i, q in ipairs(out) do inList[q], pos[q] = true, i end
+  local led = {} -- quest -> the ones in the list whose "next" it is
+  for _, q in ipairs(out) do
+    local nx = E.Q("Quest", q, "nextQuestInChain")
+    if type(nx) == "number" and inList[nx] and nx ~= q then led[nx] = led[nx] or {}; table.insert(led[nx], q) end
+  end
+  local function Depth(q, guard)
+    if depth[q] then return depth[q] end
+    if (guard or 0) > 20 then return 0 end
+    local d = 0
+    for _, field in ipairs({ { "preQuestSingle", 6 }, { "preQuestGroup", 7 } }) do
+      local pre = E.QuestField(q, field[1], field[2])
+      for _, p in pairs(type(pre) == "table" and pre or {}) do
+        if inList[p] and p ~= q then d = math.max(d, Depth(p, (guard or 0) + 1) + 1) end
+      end
+    end
+    for _, p in ipairs(led[q] or {}) do d = math.max(d, Depth(p, (guard or 0) + 1) + 1) end
+    depth[q] = d
+    return d
+  end
+  for _, q in ipairs(out) do Depth(q) end
+  table.sort(out, function(a, b) if depth[a] ~= depth[b] then return depth[a] < depth[b] end return pos[a] < pos[b] end)
+  return out
+end
+-- Yours: "done", "log", "open" (you're the level for it) or "soon"; and the quest to go for next
+local function MilestoneState(token, m)
+  local list, log = MilestoneQuests(token, m), E.Log()
+  local past, left, pick, opens = 0, 0, nil, {}
+  for _, q in ipairs(list) do
+    if E.Past(q) then past = past + 1
+    else
+      left = left + 1
+      if log[q] then pick = pick or q end
+      local c = E.Chain(q)
+      if c and #c == 0 then opens[#opens + 1] = q end
+    end
+  end
+  -- (several ways in, one for each race's home: the nearest)
+  if not pick and #opens == 1 then pick = opens[1]
+  elseif not pick and #opens > 1 then
+    local bm
+    for _, q in ipairs(opens) do
+      local at = E.QuestStart(q)
+      local mins = at and E.Minutes(at) or math.huge
+      if not bm or mins < bm then pick, bm = q, mins end
+    end
+  end
+  if Knows(token, m[1]) or (past > 0 and left == 0) or (#list > 0 and not pick and past > 0) then return "done", nil, list end
+  if pick and log[pick] then return "log", pick, list end
+  return (m[2] <= (UnitLevel("player") or 1)) and "open" or "soon", pick, list
+end
+local function MilestonePage(token, m)
+  local rows, mine = {}, token == Mine()
+  local state, pick, list = "soon", nil, MilestoneQuests(token, m)
+  if mine then state, pick, list = MilestoneState(token, m) end
+  if mine and state == "done" then
+    rows[#rows + 1] = { t = "Done", d = "You have it.", still = true }
+  elseif mine and pick then
+    local qr = E.QuestRoute(pick)
+    rows[#rows + 1] = E.At({ t = "Next: " .. E.QuestName(pick), d = state == "log" and "It's in your quest log." or (qr and qr.d) or "Where it starts isn't recorded.",
+                             page = function() return NS.QuestFind.Page(pick) end }, qr and qr.place)
+  elseif mine then
+    rows[#rows + 1] = { t = "Not open to you yet", d = "From level " .. m[2] .. ".", still = true }
+  end
+  rows[#rows + 1] = { h = "The quests, in order" }
+  local seen = {}
+  for _, q in ipairs(list) do
+    local name = E.QuestName(q)
+    if name and not seen[name] then
+      seen[name] = true
+      local done = mine and E.Past(q)
+      rows[#rows + 1] = { t = name, d = "Level " .. E.QuestLevel(q) .. (done and "  ·  done" or ""), dim = done or nil, page = function() return NS.QuestFind.Page(q) end }
+    end
+  end
+  return { title = m[1], icon = "Interface\\Icons\\" .. m[3], rows = rows, sub = "Class quest, from level " .. m[2] }
+end
+local function ClassQuestRows(token, rows)
+  local ms = Milestones(token)
+  if #ms == 0 then return end
+  local mine = token == Mine()
+  rows[#rows + 1] = { h = "Class quests" }
+  for _, m in ipairs(ms) do
+    local d, ring, dim = "From level " .. m[2], nil, nil
+    if mine then
+      local state = MilestoneState(token, m)
+      if state == "done" then d, dim = "Done", true
+      elseif state == "log" then d, ring = "In your quest log", "good"
+      elseif state == "open" then d, ring = "Open now (from level " .. m[2] .. ")", "good" end
+    end
+    rows[#rows + 1] = { t = m[1], d = d, tex = "Interface\\Icons\\" .. m[3], ring = ring, dim = dim, page = function() return MilestonePage(token, m) end }
+  end
+end
+Cl.ClassQuestRows = ClassQuestRows
+
 local function OverPage(token, rows)
   local d = Data(token)
   for _, a in ipairs(d and d.about or {}) do rows[#rows + 1] = { t = a } end
@@ -482,6 +613,7 @@ local function OverPage(token, rows)
   for _, r in ipairs(d and d.rot or {}) do
     rows[#rows + 1] = { t = r.name, d = ROLE[r.role], tex = Icon(token), page = function() return RotationPage(token, r) end }
   end
+  ClassQuestRows(token, rows)
   if token == Mine() and NS.Travel and NS.Travel.Search then
     local ok, found = pcall(NS.Travel.Search, NAME[token]:lower() .. " trainer")
     local n = 0

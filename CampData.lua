@@ -20,7 +20,7 @@ objects = {
 {"Enchanting",3,279987,"Arcane Forge",300,"A workbench for some Enchanting recipes",bp=273116,from={{"Nanaya","Shaper's Terrace"}}},
 {"Engineering",1,279950,"Reagent Bot",20,"A vendor: class reagents, seeds, crafting supplies"},
 {"Engineering",2,279949,"Repair Bot",140,"Repairs for everyone at the camp",bp=273092,from={{"Sneed","The Deadmines"}}},
-{"Engineering",3,279989,"Anarchist's Workbench",300,"A workbench for some Engineering recipes",bp=273117,from={{"Ezra Grimm","Stratholme"}}},
+{"Engineering",3,279989,"Anarchist's Workbench",300,"A workbench for some Engineering recipes",bp=273117,from={{"Ezra Grimm","Stratholme: Living"}}},
 {"First Aid",1,279968,"First Aid Kit",20,"Stamina"},
 {"First Aid",2,279940,"Toxin Study",140,"Better healing potions and anti-venoms",bp=273105,from={{"Commander Springvale","Shadowfang Keep"}}},
 {"First Aid",3,279951,"Plague Doctor's Laboratory",300,"Better healing potions and poultices",bp=273118,from={{"Doctor Theolen Krastinov","Scholomance"}}},
@@ -41,7 +41,7 @@ objects = {
 {"Skinning",3,279938,"Trapper's Workbench",300,"A workbench with a trap",bp=273109,from={{"Houndmaster Loksey","Scarlet Monastery: Library"},{"The Beast","Upper Blackrock Spire"}},mats={4470,2,4234,4,3575,1},note="Guides name two bosses."},
 {"Tailoring",1,279972,"Faction Banner",20,"Spirit",alt=279973},
 {"Tailoring",2,279943,"Spinning Wheel",140,"A workbench for some Tailoring recipes",bp=273099,from={{"Unstable Sentinel","City of Dalaran"}}},
-{"Tailoring",3,279959,"Loom",300,"A workbench for some Tailoring recipes",bp=273124,from={{"Baroness Anastari","Stratholme"}}},
+{"Tailoring",3,279959,"Loom",300,"A workbench for some Tailoring recipes",bp=273124,from={{"Baroness Anastari","Stratholme: Undead"}}},
 },
 -- Camping 101, one per profession: where it's handed in: { side ("" = both), map, x, y, who }
 learn = {

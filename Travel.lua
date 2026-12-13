@@ -421,7 +421,7 @@ local function Route(start, target, opts)
   if not dist[goal] then return nil end
   local path, n = {}, goal
   while prev[n] do table.insert(path, 1, { node = n, from = prev[n].from, how = prev[n].how }); n = prev[n].from end
-  return path, dist[goal] - risk[goal]
+  return path, dist[goal] - risk[goal], dist[goal]
 end
 
 -- a zone on the way that's well above you: say so (nothing when it isn't)
@@ -533,7 +533,7 @@ function T.NextHop(here, p)
   node.wx, node.wy, node.inst = World(p.m, p.x, p.y)
   local hop = false
   if node.wx then
-    local path = Route(here, { kind = "point", node = node, name = "" }, { walk = true })
+    local path, _, full = Route(here, { kind = "point", node = node, name = "" }, { walk = true })
     for _, s in ipairs(path or {}) do
       if s.how == "cross" then
         local a, b = s.from, s.node
@@ -541,13 +541,55 @@ function T.NextHop(here, p)
                 far = { m = b.m, x = b.x, y = b.y, wx = b.wx, wy = b.wy, inst = b.inst } }
         break
       elseif s.how:sub(1, 5) == "ride:" then
-        hop = { m = s.from.m, x = s.from.x, y = s.from.y, label = "Take the " .. (s.from.label or "boat") .. " to " .. s.how:sub(6) }
+        hop = { m = s.from.m, x = s.from.x, y = s.from.y, wx = s.from.wx, wy = s.from.wy, inst = s.from.inst,
+                label = "Take the " .. (s.from.label or "boat") .. " to " .. s.how:sub(6) }
         break
       end
     end
+    -- how long the way is from there on (see Reaim)
+    local dd = hop and Dist(here, hop)
+    if dd and full then hop.rest = math.max(0, full - dd * DETOUR / RUN) end
   end
   hopCache[key] = hop
   return Through(here, hop or nil)
+end
+
+-- Is the crossing the arrow aims at still the one to take? It was picked where you stood then; further on in the same zone (you
+-- jumped off an airship, or came round the long way) another can be nearer, and the map's line already goes there. raw: what
+-- NextHop gave; at: where that was (moved up to here once it's looked at again, so this costs nothing while you stand still).
+T.REAIM_MOVED, T.REAIM_GAIN, T.REAIM_FLIGHT = 120, 20, 400 -- yards walked before it's looked at again; seconds saved to change it
+function T.MovedOn(here, at) -- how far you've come since, once that's far enough to look again
+  if not (here and here.wx and at and at.wx) then return nil end
+  local far = here.inst == at.inst and math.sqrt((here.wx - at.wx) ^ 2 + (here.wy - at.wy) ^ 2) or math.huge
+  return far >= T.REAIM_MOVED and far or nil
+end
+function T.Reaim(here, raw, p, at)
+  local far = p and p.m and T.MovedOn(here, at)
+  if not far then return false end
+  local base = raw and (raw.through or raw) or nil
+  if base and base.far and Step(here, base) > 0 then return false end -- (on your way through it)
+  local ok, new = pcall(T.NextHop, here, p)
+  local nb = ok and new and (new.through or new) or nil
+  local flight = (base and base.fly) or (nb and nb.fly)
+  if flight and far < T.REAIM_FLIGHT then return false end
+  at.wx, at.wy, at.inst = here.wx, here.wy, here.inst
+  if not nb then return false end
+  if not base then return true end
+  if nb.m == base.m and math.abs(nb.x - base.x) < 0.05 and math.abs(nb.y - base.y) < 0.05 then return false end
+  local a, b = Dist(here, base), Dist(here, nb)
+  if flight or not (a and b and base.rest and nb.rest) then return true end
+  return a * DETOUR / RUN + base.rest > b * DETOUR / RUN + nb.rest + T.REAIM_GAIN
+end
+
+-- What a spot on the map is the way out of: "ride", the land its dock stands on (a boat, zeppelin or airship stop), or "cross",
+-- the zone on the other side (a zone crossing); nil for any other spot. x, y: 0-100.
+function T.Exit(m, x, y)
+  for _, n in ipairs(Build().nodes) do
+    if n.m == m and math.abs(n.x - x) < 0.02 and math.abs(n.y - y) < 0.02 then
+      if n.kind == "ride" and n.ride ~= "tram" then return "ride", n.inst end
+      if n.kind == "cross" then return "cross", n.to end
+    end
+  end
 end
 
 -- A spot on another continent: the boat, zeppelin or airship stop where the way there leaves this one (whether or not

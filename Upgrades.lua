@@ -62,12 +62,37 @@ local PLAN_SPEC = {
 }
 -- Which weapon's DPS the "dps" weight is about; other weapon kinds use dpsmelee (or nothing).
 local DPS_KIND = { WARLOCK = "wand", MAGE = "wand", PRIEST = "wand", HUNTER = "ranged" }
-local RANGED_SUB = { [2] = true, [3] = true, [16] = true, [18] = true }
+local RANGED_SUB = { [2] = true, [3] = true, [18] = true }
 local function WeaponKind(classID, subClassID)
   if classID ~= 2 then return nil end
   if subClassID == 19 then return "wand" end
+  if subClassID == 16 then return "thrown" end
   if RANGED_SUB[subClassID] then return "ranged" end
   return "melee"
+end
+-- Your two hands. A two-hander fills both; next to a one-hander goes an off-hand item: one held in the off hand, a
+-- shield, or (once you can dual wield) a second weapon.
+local TWO = "INVTYPE_2HWEAPON"
+local ONE_MAIN = { INVTYPE_WEAPON = true, INVTYPE_WEAPONMAINHAND = true }
+local function DualWield() -- the Dual Wield skill (warriors and hunters learn it at 20, rogues have it from the start)
+  for _, fn in ipairs({ IsPlayerSpell or false, IsSpellKnown or false }) do
+    if fn then
+      local ok, v = pcall(fn, 674)
+      if ok and v == true then return true end
+    end
+  end
+  return false
+end
+U.DualWield = DualWield
+local function OffHandOK(equipLoc) -- can it go in your off hand?
+  if equipLoc == "INVTYPE_WEAPONOFFHAND" or equipLoc == "INVTYPE_WEAPON" then return DualWield() end
+  return equipLoc == "INVTYPE_HOLDABLE" or equipLoc == "INVTYPE_SHIELD"
+end
+-- a weapon in the off hand counts its damage as an off-hand weapon's
+local function KindIn(classID, subClassID, offhand)
+  local k = WeaponKind(classID, subClassID)
+  if k == "melee" and offhand then return "offhand" end
+  return k
 end
 local SIMPLE = {
   caster = { sta = 0.5, int = 0.7, spi = 0.4, sp = 1, mp5 = 0.5, crit = 1, hit = 1, dps = 1.5, armor = 0.01 },
@@ -165,11 +190,22 @@ local SLOTS = {
 local SLOT_NAME = { "Head", "Neck", "Shoulder", "Shirt", "Chest", "Waist", "Legs", "Feet", "Wrist", "Hands",
   "Finger", "Finger", "Trinket", "Trinket", "Back", "Main Hand", "Off Hand", "Ranged" }
 
+-- An item's stats never change, so each link is asked of the game once: the upgrade check scores a couple of thousand
+-- items and what you wear against each, and asking every time made 40 MB of garbage and a 50 ms hitch a run.
+-- (Callers only read these tables. Empty answers aren't kept: the item may just not be loaded yet.)
+local EMPTY = {}
+local statCache, statN = {}, 0
 local function GetStats(link)
+  if type(link) ~= "string" then return EMPTY end
+  local s = statCache[link]
+  if s then return s end
   local fn = (C_Item and C_Item.GetItemStats) or GetItemStats
-  if not fn then return {} end
-  local ok, s = pcall(fn, link)
-  return ok and s or {}
+  if not fn then return EMPTY end
+  local ok, r = pcall(fn, link)
+  if not (ok and type(r) == "table" and next(r)) then return EMPTY end
+  if statN >= 5000 then statCache, statN = {}, 0 end
+  statCache[link], statN = r, statN + 1
+  return r
 end
 
 -- an item's stats under short names (sta, int, sp, dps, armor, ...)
@@ -184,6 +220,12 @@ end
 U.SLOTS = SLOTS
 
 local function Score(link, weights, class, kind)
+  -- a hunter's shots, Auto Shot included, take a bow, gun or crossbow only (the game's SpellEquippedItems table): a thrown
+  -- weapon in that slot leaves just Throw, so it's worth nothing to them and any bow beats it
+  if kind == "thrown" then
+    if class == "HUNTER" then return 0 end
+    kind = "ranged"
+  end
   local total = 0
   local rating = NS.Engine and NS.Engine.Data().rating or RATING
   for key, v in pairs(GetStats(link)) do
@@ -191,7 +233,7 @@ local function Score(link, weights, class, kind)
     local w
     if k == "dps" then
       if kind == "melee" then w = weights.dpsmelee or (not DPS_KIND[class] and weights.dps)
-      elseif kind == "offhand" then w = weights.dpsoh
+      elseif kind == "offhand" then w = weights.dpsoh or (weights.dpsmelee or (not DPS_KIND[class] and weights.dps) or 0) * 0.5
       elseif kind and kind == DPS_KIND[class] then w = weights.dps
       elseif kind == "ranged" then w = weights.dpsranged end
     else
@@ -239,7 +281,8 @@ local function Learned(sub)
   end
   return false
 end
-function U.Can(classID, sub)
+local canMemo -- during one upgrade check only: the same few weapon and armor kinds are asked about thousands of times
+local function CanNow(classID, sub)
   local _, class = UnitClass("player")
   local tbl, bitc = _G.SunstoneWeapons, CLASS_BIT[class or ""]
   local p = PROF[class]
@@ -262,6 +305,13 @@ function U.Can(classID, sub)
   if state and Learned(sub) then return "known", 0 end
   return state, level or 0
 end
+function U.Can(classID, sub)
+  if not canMemo then return CanNow(classID, sub) end
+  local key = (tonumber(classID) or -1) * 1000 + (tonumber(sub) or -1)
+  local c = canMemo[key]
+  if not c then c = { CanNow(classID, sub) }; canMemo[key] = c end
+  return c[1], c[2]
+end
 
 local function Usable(class, classID, subClassID)
   if classID ~= 2 and classID ~= 4 or type(subClassID) ~= "number" then return false end
@@ -276,7 +326,7 @@ local function EquippedScore(slots, weights, class, equipLoc)
     local link = GetInventoryItemLink("player", slot)
     if not link then return 0 end
     local _, _, _, _, _, classID, subClassID = NS.GetItemInfoInstant(link)
-    return Score(link, weights, class, WeaponKind(classID, subClassID))
+    return Score(link, weights, class, KindIn(classID, subClassID, slot == 17))
   end
   if equipLoc == "INVTYPE_2HWEAPON" then return SlotScore(16) + SlotScore(17), 16 end
   if slots[1] == 17 then
@@ -291,16 +341,107 @@ local function EquippedScore(slots, weights, class, equipLoc)
   return worst or 0, worstSlot
 end
 
--- How much better an item is than what you wear, for your class and goal (an item in your bags, say); nil = not for you
+---------------------------------------------------------------------------
+-- Holding a two-hander: a one-hander or an off-hand item is weighed together with the best partner for the other hand
+-- you could easily get, not against the two-hander alone (a sword and an orb can beat a staff the sword alone can't).
+---------------------------------------------------------------------------
+local function HoldingTwo() -- -> the two-hander's link, or nil
+  local mh = GetInventoryItemLink("player", 16)
+  return mh and select(4, NS.GetItemInfoInstant(mh)) == TWO and mh or nil
+end
+local function TwoScore(two, weights, class)
+  local _, _, _, _, _, classID, subClassID = NS.GetItemInfoInstant(two)
+  return Score(two, weights, class, WeaponKind(classID, subClassID))
+end
+
+-- What you could easily put in either hand: the best two one-handers for the main hand (mh) and the best two for the
+-- off hand (oh), each { id, name, link, quality, score, from = "bags" | "quest" | "vendor" | "ah", quest, price }.
+-- Easily: wearable now, a weapon you already know, and in your bags, a quest reward you can take, sold by a vendor, or on
+-- the Auction House for money you have. Kept 10 seconds (tooltips ask often).
+local partners, partnersAt = nil, -100
+local function Partners()
+  local now = GetTime()
+  if partners and now - partnersAt < 10 then return partners end
+  local _, class = UnitClass("player")
+  local level = UnitLevel("player")
+  local w = Weights(class, level)
+  local money = GetMoney and GetMoney() or 0
+  local out, seen = { mh = {}, oh = {} }, {}
+  local function Keep(list, p)
+    list[#list + 1] = p
+    table.sort(list, function(a, b) return a.score > b.score end)
+    list[3] = nil
+  end
+  local function Offer(x, from, quest, price)
+    local id, _, _, equipLoc, _, classID, sub = NS.GetItemInfoInstant(x)
+    if not id or seen[id] then return end
+    local main, off = ONE_MAIN[equipLoc or ""], OffHandOK(equipLoc)
+    if not (main or off) then return end
+    local name, link, quality, _, req = NS.GetItemInfo(x)
+    if not name or (req or 0) > level or U.Can(classID, sub) ~= "known" then return end
+    seen[id] = true
+    local function P(offhand)
+      return { id = id, name = name, link = link, quality = quality, from = from, quest = quest, price = price,
+               score = Score(link, w, class, KindIn(classID, sub, offhand)) }
+    end
+    if main then Keep(out.mh, P(false)) end
+    if off then Keep(out.oh, P(true)) end
+  end
+  local num = (C_Container and C_Container.GetContainerNumSlots) or GetContainerNumSlots
+  local get = (C_Container and C_Container.GetContainerItemLink) or GetContainerItemLink
+  if num and get then
+    for bag = 0, 4 do
+      local okN, n = pcall(num, bag)
+      for k = 1, okN and type(n) == "number" and n or 0 do
+        local okL, l = pcall(get, bag, k)
+        if okL and type(l) == "string" then Offer(l, "bags") end
+      end
+    end
+  end
+  for id, cand in pairs(U.candidates or {}) do
+    if cand.quests then Offer(id, "quest", cand.quests[1] and cand.quests[1].name)
+    elseif cand.vendor then Offer(id, "vendor")
+    elseif cand.ah and cand.ah <= money then Offer(id, "ah", nil, cand.ah) end
+  end
+  partners, partnersAt = out, now
+  return out
+end
+U.Partners = Partners
+
+-- The best partner for an item in your hands (never the item itself) -> partner or nil, what goes with it in words
+function U.PartnerFor(id, equipLoc)
+  local list, word
+  if ONE_MAIN[equipLoc or ""] then list, word = "oh", "an off-hand" elseif OffHandOK(equipLoc) then list, word = "mh", "a one-hander" end
+  if not list then return nil end
+  for _, p in ipairs(Partners()[list]) do if p.id ~= id then return p, word end end
+  return nil, word
+end
+
+-- Holding a two-hander, for a one-hander or an off-hand item -> { gain (nil = no partner known), with, word, two };
+-- nil when that isn't the case
+local function Pair(id, equipLoc, score, weights, class)
+  local two = HoldingTwo()
+  if not two or equipLoc == TWO or not (ONE_MAIN[equipLoc or ""] or OffHandOK(equipLoc)) then return nil end
+  local twoScore = TwoScore(two, weights, class)
+  local p, word = U.PartnerFor(id, equipLoc)
+  return { gain = p and (score + p.score - twoScore) or nil, with = p, word = word, two = twoScore, link = two }
+end
+
+-- How much better an item is than what you wear, for your class and goal (an item in your bags, say); nil = not for you.
+-- Second and third: holding a two-hander, its gain together with the best partner you could easily get, and what that is.
 function U.GainOf(link)
   local _, class = UnitClass("player")
   local level = UnitLevel("player")
   local _, _, _, _, _, _, _, _, equipLoc = NS.GetItemInfo(link)
   local slots = SLOTS[equipLoc or ""]
-  local _, _, _, _, _, classID, subClassID = NS.GetItemInfoInstant(link)
+  local id, _, _, _, _, classID, subClassID = NS.GetItemInfoInstant(link)
   if not slots or not Usable(class, classID, subClassID) then return nil end
-  local eq = EquippedScore(slots, Weights(class, level), class, equipLoc)
-  return eq and Score(link, Weights(class, level), class, WeaponKind(classID, subClassID)) - eq or nil
+  if equipLoc == "INVTYPE_WEAPONOFFHAND" and not DualWield() then return nil end
+  local w = Weights(class, level)
+  local sc = Score(link, w, class, KindIn(classID, subClassID, slots[1] == 17))
+  local eq = EquippedScore(slots, w, class, equipLoc)
+  local pr = Pair(id, equipLoc, sc, w, class)
+  return eq and sc - eq or nil, pr and pr.gain, pr and pr.word
 end
 
 -- The same for a tooltip, with what it's compared with -> { score, old, gain, oldName, empty, worn, level, train, spec, twoHand } or
@@ -314,15 +455,18 @@ function U.Compare(link)
   local id, _, _, _, _, classID, subClassID = NS.GetItemInfoInstant(link)
   if not slots or (classID ~= 2 and classID ~= 4) then return nil end
   local state = U.Can(classID, subClassID)
-  if not state then return { no = true } end
+  if not state or (equipLoc == "INVTYPE_WEAPONOFFHAND" and not DualWield()) then return { no = true } end
   local w, spec = Weights(class, level)
-  local c = { score = Score(link, w, class, WeaponKind(classID, subClassID)), spec = spec or "you", level = type(req) == "number" and req or nil,
+  local c = { score = Score(link, w, class, KindIn(classID, subClassID, slots[1] == 17)), spec = spec or "you", level = type(req) == "number" and req or nil,
               train = state == "train" and classID == 2 and (U.WEAPON_NAME[subClassID] or "that weapon") or nil }
   for _, sl in ipairs(slots) do
     local on = GetInventoryItemLink("player", sl)
     if on and (on == link or (GetInventoryItemID("player", sl) == id and on:match("item:[%-%d]+:[%-%d]*:[%-%d]*:[%-%d]*:[%-%d]*:[%-%d]*:([%-%d]*)")
                               == link:match("item:[%-%d]+:[%-%d]*:[%-%d]*:[%-%d]*:[%-%d]*:[%-%d]*:([%-%d]*)"))) then c.worn = true end
   end
+  -- holding a two-hander: could it be an upgrade with something in the other hand? (pairGain nil = nothing known for it)
+  local pr = Pair(id, equipLoc, c.score, w, class)
+  if pr then c.pair, c.pairGain, c.pairWord, c.twoName = true, pr.gain, pr.word, (NS.GetItemInfo(pr.link)) end
   local old, slot = EquippedScore(slots, w, class, equipLoc)
   if not old then c.twoHand, c.old = true, 0 return c end
   c.old, c.gain = old, c.score - old
@@ -361,7 +505,7 @@ function U.AltGain(s, link)
     end
     local l = g.item or ("item:" .. g.id)
     local _, _, _, _, _, gc, gs = NS.GetItemInfoInstant(l)
-    return Score(l, w, class, WeaponKind(gc, gs))
+    return Score(l, w, class, KindIn(gc, gs, slot == 17))
   end
   local old
   if equipLoc == "INVTYPE_2HWEAPON" then
@@ -376,7 +520,7 @@ function U.AltGain(s, link)
     end
   end
   if not old then return nil end
-  return Score(link, w, class, WeaponKind(classID, subClassID)) - old, req > level and req or nil
+  return Score(link, w, class, KindIn(classID, subClassID, slots[1] == 17)) - old, req > level and req or nil
 end
 
 -- Where a quest starts: first quest giver spawn, as a map position.
@@ -417,11 +561,15 @@ end
 -- (items the server never answers are given up on after three tries).
 local asked = {}
 local function R1(v) return math.floor((v or 0) * 10 + 0.5) / 10 end
-function U.Evaluate()
+local function EvaluateNow()
   local _, class = UnitClass("player")
   local level = UnitLevel("player")
   local weights = Weights(class, level)
   local best, all = {}, {}
+  local eqMemo = {} -- what you wear in each kind of slot, scored once a run
+  partners = nil -- (your bags and gear may have changed)
+  local two = HoldingTwo()
+  local twoScore = two and TwoScore(two, weights, class)
   local waiting, requested = 0, 0
   for id, cand in pairs(U.candidates) do
     local name, link, quality, ilvl, reqLevel, _, _, _, equipLoc = NS.GetItemInfo(id)
@@ -437,10 +585,22 @@ function U.Evaluate()
     else
       local slots = SLOTS[equipLoc or ""]
       local _, _, _, _, _, classID, subClassID = NS.GetItemInfoInstant(id)
-      if slots and Usable(class, classID, subClassID) and (reqLevel or 0) <= level + 4 then
-        local sc = Score(link, weights, class, WeaponKind(classID, subClassID))
-        local eq, eqSlot = EquippedScore(slots, weights, class, equipLoc)
-        local gain = eq and sc - eq or 0
+      if slots and Usable(class, classID, subClassID) and (reqLevel or 0) <= level + 4
+         and (equipLoc ~= "INVTYPE_WEAPONOFFHAND" or DualWield()) then
+        local sc = Score(link, weights, class, KindIn(classID, subClassID, slots[1] == 17))
+        local m = eqMemo[equipLoc]
+        if not m then m = { EquippedScore(slots, weights, class, equipLoc) }; eqMemo[equipLoc] = m end
+        local eq, eqSlot = m[1], m[2]
+        local gain = eq and sc - eq or nil
+        -- holding a two-hander: a one-hander or an off-hand item counts with the best partner you could easily get
+        local with
+        if twoScore and equipLoc ~= TWO and (ONE_MAIN[equipLoc] or OffHandOK(equipLoc)) then
+          local p = U.PartnerFor(id, equipLoc)
+          if p and (not gain or sc + p.score - twoScore > gain) then
+            gain, with, eq, eqSlot = sc + p.score - twoScore, p, twoScore, slots[1]
+          end
+        end
+        gain = gain or 0
         -- an item far above you with no level on it (test and event items) isn't something you can go and get
         local odd = (reqLevel or 0) == 0 and not cand.quests and (ilvl or 0) > level + 15
         local state, skillLevel = U.Can(classID, subClassID)
@@ -450,7 +610,7 @@ function U.Evaluate()
                           slots = slots, slotId = slots[1], quality = quality,
                           train = classID == 2 and state == "train" and subClassID or nil, trainLevel = skillLevel,
                           score = sc, cur = eq, gain = gain, quests = cand.quests, extra = cand.extra,
-                          ah = cand.ah, aha = cand.aha, two = equipLoc == "INVTYPE_2HWEAPON" or nil }
+                          ah = cand.ah, aha = cand.aha, two = equipLoc == "INVTYPE_2HWEAPON" or nil, with = with }
           all[#all + 1] = entry
           if cand.quests then
             local key = slots[1] == 11 and "ring" or slots[1] == 13 and "trinket" or slots[1]
@@ -481,7 +641,7 @@ function U.Evaluate()
     local trimmed = {}
     for i = 1, math.min(#list, 12) do
       local e = list[i]
-      trimmed[i] = { id = e.id, name = e.name, ilvl = e.ilvl, reqLevel = e.reqLevel, slot = e.slot, gain = R1(e.gain),
+      trimmed[i] = { id = e.id, name = e.name, ilvl = e.ilvl, reqLevel = e.reqLevel, slot = e.slot, gain = R1(e.gain), with = e.with and e.with.id,
                      questID = e.questID, questName = e.questName, questLevel = e.questLevel, start = e.start }
     end
     -- Every upgrade from every source, for the desktop helper's rankings: up to 150 from quests, crafting, vendors,
@@ -497,13 +657,20 @@ function U.Evaluate()
           for k = 1, math.min(3, #e.quests) do q[k] = e.quests[k].id end
         end
         items[#items + 1] = { id = e.id, name = e.name, slot = e.slot, gain = R1(e.gain), cur = R1(e.cur), req = e.reqLevel,
-                              ilvl = e.ilvl, q = q, x = e.extra and true or nil, two = e.two,
+                              ilvl = e.ilvl, q = q, x = e.extra and true or nil, two = e.two, with = e.with and e.with.id,
                               ah = e.ah and math.floor(e.ah) or nil, aha = e.aha }
       end
     end
     NS.db.upgrades[NS.CharKey()] = { time = time(), level = level, list = trimmed, items = items, waiting = waiting }
   end
   return list
+end
+function U.Evaluate()
+  canMemo = {}
+  local ok, r = pcall(EvaluateNow)
+  canMemo = nil
+  if not ok then error(r, 0) end
+  return r
 end
 
 local function Wearable(id, class)
@@ -620,7 +787,7 @@ function U.Scan()
           local vendors = L.Item.Get(id, "vendors")
           if type(vendors) == "table" and next(vendors) and req <= level + 4 and (req > 0 or level <= 5) and Wearable(id, class) then
             found[id] = found[id] or {}
-            found[id].extra = true
+            found[id].extra, found[id].vendor = true, true
           end
           if type(rewards) == "table" and rewards[1] then
             local quests = {}
@@ -667,8 +834,8 @@ function U.Print(mark)
                               mapID = e.start.mapID, x = e.start.x, y = e.start.y, from = "upgrades" }
       end
     end
-    DEFAULT_CHAT_FRAME:AddMessage(string.format("  |cffc99734%s|r %s  |cff8aa666+%.1f|r  |cff8f7d68quest: %s (level %s)%s|r",
-      e.slot, e.link or e.name, e.gain, e.questName or "?", tostring(e.questLevel or "?"), where))
+    DEFAULT_CHAT_FRAME:AddMessage(string.format("  |cffc99734%s|r %s%s  |cff8aa666+%.1f|r  |cff8f7d68quest: %s (level %s)%s|r",
+      e.slot, e.link or e.name, e.with and (" with " .. (e.with.link or e.with.name)) or "", e.gain, e.questName or "?", tostring(e.questLevel or "?"), where))
   end
   if mark then
     for _, m in ipairs(marks) do NS.cdb.markers[#NS.cdb.markers + 1] = m end
@@ -682,7 +849,10 @@ function U.Print(mark)
 end
 
 function U:Init()
-  NS.On("GET_ITEM_INFO_RECEIVED", function() if not U.scanning and next(U.candidates) then NS.Debounce("upgradesEval", 2, U.Evaluate) end end)
+  -- only items the check is waiting on (any item the game loads, for a tooltip or a chat link, used to start a full run)
+  NS.On("GET_ITEM_INFO_RECEIVED", function(id)
+    if not U.scanning and id and U.candidates[id] then NS.Debounce("upgradesEval", 2, U.Evaluate) end
+  end)
   NS.On("PLAYER_EQUIPMENT_CHANGED", function() NS.Debounce("upgradesEval", 1, U.Evaluate) end)
   NS.On("PLAYER_LEVEL_UP", function() C_Timer.After(3, function() NS.Safe("upgrades", U.Scan) end) end)
   NS.On("QUEST_TURNED_IN", function() C_Timer.After(2, function() NS.Safe("upgrades", U.Scan) end) end)

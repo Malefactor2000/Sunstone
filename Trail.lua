@@ -205,7 +205,10 @@ local function Finish(ok, pts, info)
     for i = 1, #pts do if pts[i].note then notes[#notes + 1] = pts[i].note end end
     Tr.status = string.format("Trail to %s: %d yards, %d turn%s around the terrain%s.", plan.title or "your destination",
       floor(len + 0.5), #pts - 2, #pts == 3 and "" or "s", #notes > 0 and (" (" .. table.concat(notes, ", then ") .. ")") or "")
-    if pts.partial then
+    if pts.startGuess then
+      Tr.status = Tr.status .. " The ground data doesn't see a way out of where you stand (a rise or a ramp it calls too steep), so "
+        .. "the first stretch is a gray straight line. Walk it once and Sunstone knows it."
+    elseif pts.partial then
       Tr.status = Tr.status .. " The ground data has no way all the way (" .. tostring(pts.partial) .. "), so the last stretch is a gray "
         .. "straight line: likely a lift, a narrow pass or a tunnel. Walk it once and Sunstone knows it."
     end

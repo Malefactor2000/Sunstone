@@ -37,6 +37,7 @@ so that there is a folder `AddOns\Sunstone` with `Sunstone.toc` in it. Restart t
 | Talents | plans for every class on your own trees |
 | Professions | cheapest path to skill up, crafting list, profit, recipe search |
 | Dungeons | bosses, loot, inside maps, a tracker that ticks off each boss as it dies |
+| Events | holidays and the Darkmoon Faire from the game's calendar: what to do there, the quests, tickets and prizes |
 | Gold, grind, factions, travel, class guides | and tooltips, auction prices, vendor flips |
 
 `/sun help` lists every command.

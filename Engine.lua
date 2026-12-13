@@ -201,7 +201,8 @@ function E.Points(kind, id) -- kind "Npc" or "Object": every known spawn
     local c = kind == "Npc" and NS.Community.Where(id) or kind == "Object" and List(NS.Community.Chest(id)).at
     for k = 1, #List(c), 3 do pts[#pts + 1] = E.Point(c[k], c[k + 1] / 100, c[k + 2] / 100) end
   end
-  pointCache[key] = pts
+  local QD = NS.QuestDB
+  if not (kind == "Npc" and QD and QD.FAIRE and QD.FAIRE[id]) then pointCache[key] = pts end -- (the faire moves each month)
   return pts
 end
 
@@ -557,6 +558,10 @@ function E.QuestStart(qid)
   end
   if not best then
     local d = E.Data().quests[qid]
+    -- (a faire NPC is where the faire is this month, not always in Elwynn Forest)
+    local fid = d and d[8] ~= "" and NS.QuestDB.FaireNpc and NS.QuestDB.FaireNpc(d[8])
+    local fp = fid and E.Nearest(E.Points("Npc", fid))
+    if fp then return fp, d[8] end
     if d and d[8] ~= "" then return d[9] > 0 and E.Point(d[9], d[10] / 100, d[11] / 100) or nil, d[8] end
   end
   return best, who

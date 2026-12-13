@@ -12,7 +12,7 @@
 --     before use.
 
 local ADDON, NS = ...
-NS.version = "2.7.2"
+NS.version = "2.7.3"
 
 function NS.CharKey() return (UnitName("player") or "?") .. "-" .. (GetRealmName() or "?") end
 

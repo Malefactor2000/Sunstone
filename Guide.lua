@@ -154,16 +154,24 @@ function Gd.ClassQuests()
   local log = E.Log()
   for _, m in ipairs(List(List(Src().milestones)[Class() or ""])) do
     if m[2] <= L + 4 and not HasSpell(m[1]) then
-      local open, left, inlog, done = nil, 0, nil, 0
+      local open, left, inlog, done, opens = nil, 0, nil, 0, {}
       for _, q in ipairs(m[4]) do
         if E.Done(q) then done = done + 1
         elseif E.QuestOK(q) then
           left = left + 1
           if log[q] then inlog = inlog or q end
-          if not open then
-            local chain = E.Chain(q)
-            if chain and #chain == 0 then open = q end
-          end
+          local chain = E.Chain(q)
+          if chain and #chain == 0 then opens[#opens + 1] = q end
+        end
+      end
+      -- (several ways in, one for each race's home: the nearest)
+      open = opens[1]
+      if not inlog and #opens > 1 then
+        local bm
+        for _, q in ipairs(opens) do
+          local at = E.QuestStart(q)
+          local mins = at and E.Minutes(at) or math.huge
+          if not bm or mins < bm then open, bm = q, mins end
         end
       end
       local pick = inlog or open
@@ -230,6 +238,13 @@ function Gd.Now()
     if free and free <= 4 then
       rows[#rows + 1] = { t = string.format("Only %d bag slot%s free", free, free == 1 and "" or "s"), tex = I .. "INV_Misc_Bag_08", key = "gnBags", still = true, ring = "warn", d = "See what's safe to sell.",
                           actLabel = "Bags", act = Go("gold", "goldMode", "bags") }
+    end
+  end
+  -- a holiday or the Darkmoon Faire, on now
+  if NS.Events and NS.Events.OnNow then
+    for _, r in ipairs(NS.Events.OnNow()) do
+      r.actLabel, r.act = "Events", Go("events")
+      rows[#rows + 1] = r
     end
   end
   -- training

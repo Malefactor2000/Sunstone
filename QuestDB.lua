@@ -237,9 +237,84 @@ local FOREVER = {
 }
 QD.FOREVER = FOREVER
 
+-- The Darkmoon Faire: Elwynn Forest in odd months, Mulgore in even ones (Questie's rule for Classic; Forever's guides agree:
+-- Mulgore in December 2026, Elwynn in January). It opens on a Monday early in the month and stays a week; once that week
+-- is over, the next one is meant. Questie's database has the Mulgore faire about seven map points too far south (its own
+-- correction moves six of the NPCs, and only while Questie runs its event code): here every faire NPC stands where it
+-- really is, the six from Questie's correction and the rest moved the same way (a straight-line fit of those six, within
+-- about 5 yards of each). Forever's guide: "near the main elevator to Thunder Bluff, around the 37, 38 coordinates".
+-- Elwynn's are Questie's own (its guide: "just outside Goldshire, around 42, 69"). e = Elwynn Forest (12), m = Mulgore (215).
+local FAIRE = {
+  [10445] = { e = { { 41.72, 69.22 } }, m = { { 36.88, 37.61 } } }, -- Selina Dourman
+  [14822] = { e = { { 42.13, 69 } }, m = { { 36.9, 38.3 } } }, -- Sayge
+  [14823] = { e = { { 41.88, 69.77 } }, m = { { 37.2, 37.99 } } }, -- Silas Darkmoon
+  [14827] = { e = { { 41.97, 69.93 } }, m = { { 37.15, 37.96 } } }, -- Burth
+  [14828] = { e = { { 41.5, 68.87 } }, m = { { 37.24, 37.67 } } }, -- Gelvas Grimegate (Questie's correction)
+  [14829] = { e = { { 40.17, 69.53 } }, m = { { 37.47, 39.56 } } }, -- Yebb Neblegear (Questie's correction)
+  [14832] = { e = { { 40.49, 69.93 } }, m = { { 37.82, 39.81 } } }, -- Kerri Hicks (Questie's correction)
+  [14833] = { e = { { 43.61, 70.84 } }, m = { { 36.17, 35.15 } } }, -- Chronos (Questie's correction)
+  [14841] = { e = { { 41.71, 70.72 } }, m = { { 37.09, 37.17 } } }, -- Rinling (Questie's correction)
+  [14844] = { e = { { 42.22, 70.06 } }, m = { { 36.67, 38.26 } } }, -- Sylannia
+  [14845] = { e = { { 42.16, 70.2 } }, m = { { 36.59, 38.24 } } }, -- Stamp Thunderhorn
+  [14846] = { e = { { 41.2, 69.9 } }, m = { { 36.4, 37.98 } } }, -- Lhara
+  [14847] = { e = { { 41.25, 70.05 } }, m = { { 36.44, 38.07 } } }, -- Professor Thaddeus Paleo
+  [14849] = { e = { { 40.66, 69.43 }, { 42.28, 68.82 }, { 40.54, 69.34 }, { 42.21, 69.02 }, { 42.12, 69.48 }, { 40.37, 69.66 }, { 42.53, 70.93 }, { 41.46, 68.72 }, { 41.57, 68.66 }, { 41.63, 70.52 }, { 42.12, 69.35 } }, m = { { 36.52, 36.9 }, { 37.61, 38.4 }, { 37.97, 39.56 }, { 36.85, 37.68 }, { 36.57, 38.26 }, { 37.29, 39.48 }, { 37.53, 39.76 }, { 36.29, 37.52 }, { 37.37, 37.69 }, { 37, 38.05 } } }, -- Darkmoon Faire Carnie
+  [14860] = { e = { { 41.76, 68.1 } }, m = { { 36.54, 37.04 } } }, -- Flik
+  [14864] = { e = { { 40.93, 69.25 }, { 40.47, 69.37 } }, m = { { 37.63, 39.76 }, { 38.06, 39.37 } } }, -- Khaz Modan Ram
+  [14865] = { e = { { 40.9, 69.82 } }, m = { { 37.77, 39.37 } } }, -- Felinni
+  [14866] = { e = { { 41.99, 67.51 } }, m = { { 36.52, 37.1 } } }, -- Flik's Frog
+  [14868] = { e = { { 40.4, 69.08 } }, m = { { 37.97, 39.67 } } }, -- Hornsley
+  [14869] = { e = { { 40.98, 69.57 }, { 40.63, 69.75 }, { 40.69, 69.15 }, { 40.28, 69.46 } }, m = { { 38.07, 39.39 }, { 37.94, 39.4 }, { 37.69, 39.43 }, { 37.66, 39.75 } } }, -- Pygmy Cockatrice
+  [14871] = { e = { { 43.34, 70.28 } }, m = { { 35.92, 35.27 } } }, -- Morja (Questie's correction)
+}
+QD.FAIRE = FAIRE
+local FAIRE_START = { 9, 8, 7, 6, 5, 4, 10 } -- the day it opens, by the weekday of the 1st (Sunday first), as Questie has it
+local function DaysIn(y, m)
+  if m == 2 then return (y % 4 == 0 and (y % 100 ~= 0 or y % 400 == 0)) and 29 or 28 end
+  return ({ 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 })[m]
+end
+QD.DaysIn = DaysIn
+-- the faire on now, or the next one: its first and last day ({ year, month, day }) and its zone (12 Elwynn Forest, 215 Mulgore)
+function QD.FaireDates(now)
+  now = now or date("*t")
+  local y, m = now.year, now.month
+  local first = (now.wday - now.day) % 7 + 1 -- the weekday of the 1st
+  local s = FAIRE_START[first]
+  if now.day > s + 6 then -- this month's is over: next month's
+    first = (first - 1 + DaysIn(y, m)) % 7 + 1
+    y, m = m == 12 and y + 1 or y, m % 12 + 1
+    s = FAIRE_START[first]
+  end
+  return { year = y, month = m, day = s }, { year = y, month = m, day = s + 6 }, m % 2 == 1 and 12 or 215
+end
+function QD.FaireZone(now) -- 12 (Elwynn Forest) or 215 (Mulgore): where the faire is, or goes next
+  local _, _, zone = QD.FaireDates(now)
+  return zone
+end
+local faireNames
+function QD.FaireNpc(name) -- a faire NPC's number from its name (Classic's data gives some quests' givers by name)
+  if not faireNames then
+    faireNames = {}
+    local L = QD.Questie()
+    for id in pairs(FAIRE) do
+      local ok, n = pcall(function() return (L and L.Npc.Get(id, "name")) or QD.own.Npc.Get(id, "name") end)
+      if ok and type(n) == "string" then faireNames[n] = id end
+    end
+  end
+  return type(name) == "string" and faireNames[name] or nil
+end
+local FAIRE_MAP = { [12] = 1429, [215] = 1412 }
+local function FaireSpawns(id, rec)
+  local zone = QD.FaireZone()
+  local seen = rec and rec(id, "spawns") -- where you met it yourself this time beats any database
+  if type(seen) == "table" and seen[-FAIRE_MAP[zone]] then return seen end
+  return { [zone] = zone == 215 and FAIRE[id].m or FAIRE[id].e }
+end
+
 local function Merged(kind, base, rec, questie)
   local fix = FOREVER[kind]
   local function Get(id, field)
+    if kind == "Npc" and field == "spawns" and FAIRE[id] then return FaireSpawns(id, rec) end
     local f = fix and fix[id]
     if f and f[field] ~= nil then return f[field] end
     if rec and not questie and SEEN_FIRST[field] then

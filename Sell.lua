@@ -187,9 +187,13 @@ local function Work(id, link, bound)
   end
   -- gear
   if (class == 2 or class == 4) and equipLoc and equipLoc ~= "" and NS.Upgrades and NS.Upgrades.GainOf then
-    local gain = NS.Upgrades.GainOf(link)
+    local gain, pair, word = NS.Upgrades.GainOf(link)
     if gain and gain > 0.5 then
       return Say("keep", (reqLevel or 0) > L and string.format("An upgrade for you at level %d (+%.1f).", reqLevel, gain) or string.format("An upgrade for you (+%.1f): put it on.", gain))
+    end
+    -- holding a two-hander: with something in the other hand it could be one
+    if pair and pair > 0.5 then
+      return Say("keep", string.format("Could be an upgrade with %s beside it. See Sunstone's Character page (/sun stats).", word or "something in the other hand"))
     end
   end
   -- your own professions

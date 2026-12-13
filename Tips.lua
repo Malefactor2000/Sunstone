@@ -35,7 +35,20 @@ function Ti.GearLines(link, bound)
     if c.level and c.level > (UnitLevel("player") or 1) then bits[#bits + 1] = "at level " .. c.level end
     if c.train then bits[#bits + 1] = "learn " .. c.train .. " first" end
     local after = #bits > 0 and (" |cff" .. HEX.dim .. "(" .. table.concat(bits, ", ") .. ")|r") or ""
-    if c.twoHand then
+    local see = "See Sunstone's Character page (/sun stats)."
+    if c.pair and not c.worn and not (c.gain and c.gain > 0.05) then
+      -- you hold a two-hander and it isn't better on its own: just whether it could be, with something in the other hand
+      local word, two = c.pairWord or "something else", c.twoName or "your two-hander"
+      if c.pairGain and c.pairGain > 0.05 then
+        out[#out + 1] = "|cff" .. HEX.good .. "Could be an upgrade|r |cff" .. HEX.dim .. "with " .. word .. " beside it. " .. see .. "|r" .. after
+      elseif c.pairGain then
+        out[#out + 1] = "|cff" .. HEX.dim .. "Not an upgrade over " .. two .. ", even with " .. word .. " beside it.|r" .. after
+      elseif c.twoHand then
+        out[#out + 1] = "|cff" .. HEX.dim .. "Goes with a one-hander; you're using a two-hander. " .. see .. "|r" .. after
+      else
+        out[#out + 1] = "|cff" .. HEX.dim .. "Below " .. two .. " on its own; with " .. word .. " it could be an upgrade. " .. see .. "|r" .. after
+      end
+    elseif c.twoHand then
       out[#out + 1] = "|cff" .. HEX.dim .. "Goes with a one-hander; you're using a two-hander.|r"
     elseif c.worn then
       if c.score > 0.05 then out[#out + 1] = "|cff" .. HEX.dim .. "You're wearing it: worth " .. Num(c.score) .. " for " .. c.spec .. ".|r" end
@@ -46,7 +59,7 @@ function Ti.GearLines(link, bound)
       else out[#out + 1] = "|cff" .. HEX.dim .. "As good as " .. than .. "|r" .. after end
     end
   end
-  if not c.no and not c.worn and not c.twoHand and NS.CharSheet then
+  if not c.no and not c.worn and not c.twoHand and not (c.pair and not (c.gain and c.gain > 0.05)) and NS.CharSheet then
     local change = NS.CharSheet.ChangeText(link, 4)
     if change then out[#out + 1] = "|cff" .. HEX.dim .. "For you: " .. change .. "|r" end
   end

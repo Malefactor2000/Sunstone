@@ -238,10 +238,21 @@ local function Crit(id, i)
   if ok and type(text) == "string" and not Secret(text) then return text, done == true end
 end
 -- does a tick name this dungeon? ("Ragefire Chasm or Hall of Thanes" names both)
+local function Match(t, n)
+  return t == n or t:find(n, 1, true) ~= nil or (#t >= 6 and n:find(t, 1, true) ~= nil)
+end
+-- other words a tick may use for Stratholme's two halves ("Stratholme - Live", "Service Entrance")
+local HALF = { living = { "live", "main gate" }, undead = { "dead", "service entrance", "service gate" } }
 local function Names(text, d)
   local t, n = Norm(text), Norm(d.n)
   if not (t and n) then return false end
-  return t == n or t:find(n, 1, true) ~= nil or (#t >= 6 and n:find(t, 1, true) ~= nil)
+  if Match(t, n) then return true end
+  for w, alts in pairs(HALF) do
+    if n:find(w, 1, true) then
+      for _, a in ipairs(alts) do if Match(t, (n:gsub(w, a))) then return true end end
+    end
+  end
+  return false
 end
 local function AnyDungeon(text)
   for _, d in ipairs(List(Src().list)) do if Names(text, d) then return true end end

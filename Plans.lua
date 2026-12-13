@@ -252,7 +252,7 @@ NS.PLANS = {
       name = "Beast Mastery 33 / Marksmanship 13 / Survival 5 (leveling)",
       goals = { "leveling", "solo" },
       trees = { "Beast Mastery", "Marksmanship", "Survival" },
-      why = "Beast Mastery: your pet tanks and does most of the damage, so the December 2026 hunter nerfs cost it least; Summon Hawk at 25, Bestial Wrath at 40.",
+      why = "Beast Mastery: your pet tanks and does much of the damage, and since 8 December it has 25% more health; Summon Hawk at 25, Intimidation at 30, Bestial Wrath at 40.",
       steps = Seq({
         { "Deadly Aspects", 5, "Keep Aspect of the Hawk on for the attack-speed procs." },
         { "Focused Fire", 2 },
@@ -264,9 +264,9 @@ NS.PLANS = {
         { "Summon Hawk", 1, "It shares a cooldown with Arcane Shot: use it on cooldown." },
         { "Unleashed Fury", 3 },
         { "Ferocity", 1 },
+        { "Intimidation", 1, "A 3-second stun from your pet with high threat: open with it: since 8 December 2026 pets' auto-attacks hit 20% softer, so they hold less threat. Good on runners and casters too." },
         { "Bestial Discipline", 2 },
-        { "Ferocity", 4 },
-        { "Intimidation", 1, "A 3-second stun from your pet: good on runners and casters." },
+        { "Ferocity", 4, "Pets crit again since 8 December 2026 (it was stuck at 0% by mistake): this and Frenzy now pay off fully." },
         { "Frenzy", 3 },
         { "Bestial Wrath", 1, "A 2-minute cooldown: +50% pet damage, and it ignores crowd control." },
         { "Frenzy", 1 },
@@ -309,7 +309,7 @@ NS.PLANS = {
       name = "Marksmanship 31 / Beast Mastery 16 / Survival 4 (raid DPS)",
       goals = { "dungeons" },
       trees = { "Beast Mastery", "Marksmanship", "Survival" },
-      why = "Ranged Marksmanship with your pet out (Icy Veins' pet build): since December 2026 Lone Wolf gives only 15%, less than a pet adds. Sniper Shot wasn't nerfed: use it on cooldown.",
+      why = "Ranged Marksmanship with your pet out (Icy Veins' pet build): even after the 8 December pet cut a pet adds about a fifth of your damage, more than Lone Wolf's 15%. Sniper Shot wasn't nerfed: use it on cooldown.",
       steps = Seq({
         { "Lethal Attacks", 5 },
         { "Careful Aim", 5 },
@@ -373,7 +373,7 @@ NS.PLANS = {
       name = "Assassination 33 / Combat 18 (raid DPS)",
       goals = { "dps", "dungeons" },
       trees = { "Assassination", "Combat", "Subtlety" },
-      why = "Mutilate (a dagger in each hand) for groups and raids: the December 2026 tuning buffed Mutilate, poisons and Rupture most (Icy Veins' Mutilate build). With swords or maces, use the Leveling plan.",
+      why = "Mutilate for groups and raids (Icy Veins' Mutilate build): the December 2026 tuning buffed Mutilate, poisons and Rupture the most, so it now edges out Combat.",
       steps = Seq({
         { "Malice", 5 },
         { "Ruthlessness", 3 },

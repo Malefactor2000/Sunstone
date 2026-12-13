@@ -12,7 +12,8 @@ SunstoneTravel = {
     {1445,35.6,31.9,"H","Shardi"},{1446,51.0,29.3,"A","Bera Stonehammer"},{1446,51.6,25.4,"H","Bulkrek Ragefist"},{1447,11.9,77.6,"A","Jarrodenus"},{1447,22.0,49.6,"H","Kroum"},{1448,34.4,54.0,"H","Brakkar"},
     {1448,62.5,24.2,"A","Mishellena"},{1449,45.2,5.8,"AH","Gryfe"},{1450,44.3,45.9,"AH","Bunthen Plainswind"},{1450,32.1,66.6,"H","Faustron"},{1450,44.2,45.2,"AH","Silva Fil'naveth"},{1450,48.1,67.3,"A","Sindrayl"},
     {1451,50.6,34.5,"A","Cloud Skydancer"},{1451,48.7,36.7,"H","Runk Windtamer"},{1452,62.3,36.6,"A","Maethrya"},{1452,60.5,36.3,"H","Yugrek"},{1453,71.3,72.2,"A","Dungar Longdrink"},{1454,45.1,63.9,"H","Doras"},
-    {1455,55.5,47.7,"A","Gryth Thurden"},{1456,47.0,49.8,"H","Tal"},{1458,63.3,48.6,"H","Michael Garrett"},{2482,68.7,46.8,"AH","Fayran Elthas"},{2548,59.6,45.1,"H","Grakna"},{2548,60.6,81.5,"A","Gretchen Mayberry"},
+    {1455,55.5,47.7,"A","Gryth Thurden"},{1456,47.0,49.8,"H","Tal"},{1458,63.3,48.6,"H","Michael Garrett"},{2482,55.0,82.8,"AH","Bluebell"},{2482,68.7,46.8,"AH","Fayran Elthas"},{2548,59.6,45.1,"H","Grakna"},
+    {2548,60.6,81.5,"A","Gretchen Mayberry"},
   },
   zeppelin = {
     {1434,31.4,29.9,"H","Orgrimmar","Undercity"},{1420,61.8,59.2,"H","Grom'gol, Stranglethorn Vale","Orgrimmar"},{1411,50.8,13.5,"H","Grom'gol, Stranglethorn Vale","Undercity"},
@@ -64,7 +65,7 @@ SunstoneTravel = {
     {"Scarlet Monastery: Library",1420,82.6,33.8,33},{"Scarlet Monastery: Graveyard",1420,82.6,33.8,30},{"The Drowned City",1434,21.4,27.9,35},{"Scarlet Monastery: Armory",1420,82.6,33.8,36},{"Razorfen Downs",1413,49.0,93.9,37},{"Scarlet Monastery: Cathedral",1420,82.6,33.8,38},
     {"Krol'dok Stronghold",2548,37.5,39.0,40},{"Uldaman",1418,44.6,12.1,41},{"Zul'Farrak",1446,38.7,20.1,44},{"Maraudon",1443,29.1,62.5,46},{"Alcaz Prison",1445,75.5,13.7,48},{"The Temple of Atal'Hakkar",1435,69.9,53.5,50},
     {"Blackrock Depths",1427,34.8,85.3,52},{"Dire Maul: East",1444,59.2,45.1,54},{"Lower Blackrock Spire",1427,34.8,85.3,55},{"Blackmaw Hold",1447,38.4,32.6,55},{"Dire Maul: West",1444,59.2,45.1,56},{"Dire Maul: North",1444,59.2,45.1,56},
-    {"Scholomance",1422,69.7,73.2,58},{"Stratholme",1423,26.5,10.4,58},{"Upper Blackrock Spire",1427,34.8,85.3,59},{"Onyxia's Lair",1445,52.6,76.8,60},
+    {"Scholomance",1422,69.7,73.2,58},{"Stratholme: Living",1423,26.5,10.4,58},{"Stratholme: Undead",1423,41.45,17.74,58},{"Upper Blackrock Spire",1427,34.8,85.3,59},{"Onyxia's Lair",1445,52.6,76.8,60},
   },
   npcs = {
     {"repair","Corina Steele",1429,41.5,65.9,"A"},{"trade","Tharynn Bouden",1429,41.8,67.2,"A"},{"repair","Janos Hammerknuckle",1429,47.2,41.9,"A"},{"trainer:mage","Khelden Bremen",1429,49.7,39.4,"A"},{"repair","Gavin Gnarltree",1431,73.6,50.0,"A"},{"repair","Morg Gnarltree",1431,74.0,48.9,"A"},
@@ -217,7 +218,7 @@ SunstoneTravel = {
     {"trainer:first aid","Michelle Belle",1429,43.4,65.6,"A"},{"trainer:first aid","Nissa Firestone",1455,55.1,58.3,"A"},{"trainer:first aid","Vira Younghoof",1412,46.1,64.0,"H"},{"trainer:first aid","Arnok",1454,34.2,84.6,"H"},{"trainer:first aid","Shaina Fuller",1453,53.0,44.7,"A"},{"trainer:first aid","Byancie",1438,55.3,56.8,"A"},
     {"trainer:first aid","Pand Stonebinder",1456,29.7,21.2,"H"},{"trainer:first aid","Nurse Neela",1420,61.8,52.8,"H"},{"trainer:first aid","Mary Edras",1458,73.2,55.2,"H"},{"trainer:first aid","Fremal Doohickey",1437,10.8,61.4,"A"},{"trainer:first aid","Melasa Fairmend",2521,63.0,72.6,"AH"},{"trainer:first aid","Naleeia Tattermend",2521,43.0,46.2,"AH"},
     {"trainer:fishing","Kil'Hiwana",1440,10.8,33.7,"H"},{"trainer:fishing","Astaia",1457,47.9,56.7,"A"},{"trainer:fishing","Lui'Mala",1443,22.7,72.4,"H"},{"trainer:fishing","Paxton Ganter",1426,35.5,40.2,"A"},{"trainer:fishing","Lau'Tiki",1411,53.3,81.6,"H"},{"trainer:fishing","Lee Brown",1429,47.6,62.3,"A"},
-    {"trainer:fishing","Brannock",1444,32.3,41.6,"A"},{"trainer:fishing","Donald Rabonne",1424,50.8,61.0,"A"},{"trainer:fishing","Hunter Moore",1424,54.1,80.3,"A"},{"trainer:fishing","Grimnur Stonebrand",1455,48.1,6.9,"A"},{"trainer:fishing","Warg Deepwater",1432,40.6,39.7,"A"},{"trainer:fishing","Uthan Stillwater",1412,44.2,63.8,"H"},
+    {"trainer:fishing","Brannock",1444,32.3,41.6,"A"},{"trainer:fishing","Donald Rabonne",1424,50.4,64.2,"A"},{"trainer:fishing","Hunter Moore",1424,54.1,80.3,"A"},{"trainer:fishing","Grimnur Stonebrand",1455,48.1,6.9,"A"},{"trainer:fishing","Warg Deepwater",1432,40.6,39.7,"A"},{"trainer:fishing","Uthan Stillwater",1412,44.2,63.8,"H"},
     {"trainer:fishing","Lumak",1454,69.8,29.2,"H"},{"trainer:fishing","Matthew Hooper",1433,21.9,51.1,"A"},{"trainer:fishing","Krix",2548,79.3,54.8,"AH"},{"trainer:fishing","Arnold Leland",1453,55.0,69.7,"A"},{"trainer:fishing","Myizz Luckycatch",1434,27.5,77.1,"AH"},{"trainer:fishing","Androl Oakhand",1438,55.9,93.5,"A"},
     {"trainer:fishing","Katoom the Angler",1425,80.3,81.5,"H"},{"trainer:fishing","Kah Mistrunner",1456,56.1,46.4,"H"},{"trainer:fishing","Clyde Kellen",1420,67.2,51.0,"H"},{"trainer:fishing","Armand Cromwell",1458,80.7,31.3,"H"},{"trainer:fishing","Harold Riggs",1437,8.1,58.6,"A"},{"trainer:fishing","Baelann Swiftcurrent",2521,63.2,75.6,"AH"},
     {"trainer:fishing","Fenn Fairweather",2521,45.0,48.4,"AH"},{"trainer:herbalism","Edward Egan",1416,18.4,63.2,"A"},{"trainer:herbalism","Cylania Rootstalker",1440,50.7,67.2,"A"},{"trainer:herbalism","Firodren Mooncaller",1457,48.0,68.0,"A"},{"trainer:herbalism","Emrys Flintbeard",1426,29.0,66.6,"A"},{"trainer:herbalism","Mishiki",1411,55.4,75.1,"H"},

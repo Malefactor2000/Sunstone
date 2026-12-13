@@ -436,6 +436,24 @@ function N.Find(inst, sx, sy, tx, ty, opts)
   local via = {}
   local goal, parent, expanded, best, bparent, bestH = Search(inst, sx, sy, tx, ty, opts.cap or N.MAX_EXPAND, opts.greed or 1.001, 200, via)
   local partial
+  if not goal and opts.near and not opts.back
+    and (parent == "no walkable way found" or parent == "you're standing somewhere the ground data calls blocked") then
+    -- shut in where it starts (a rise, a tower or a ramp the ground data calls too steep, all round): plan from the other end
+    -- as near to here as the ground allows and turn it round, so only the first stretch, out of here, is a straight guess
+    -- (drawn straight all the way instead, that was a line over whatever lay between: mountains)
+    local o = {}
+    for key, v in pairs(opts) do o[key] = v end
+    o.back = true
+    local back, n2 = N.Find(inst, tx, ty, sx, sy, o)
+    if back and back.partial and #back >= 3 then
+      local pts = { partial = back.partial, startGuess = true }
+      for q = #back, 1, -1 do pts[#pts + 1] = { back[q][1], back[q][2], back[q][3] } end -- (a lift's note read backwards would be wrong: left off)
+      pts[1][1], pts[1][2] = sx, sy
+      pts[2].guess = true -- (the stretch that ends at the second point)
+      pts[#pts][1], pts[#pts][2] = tx, ty
+      return pts, (expanded or 0) + (tonumber(n2) or 0)
+    end
+  end
   if not goal then
     if not (opts.near and best and bparent) then return nil, parent end
     -- only worth it when it got well on the way (a third nearer, and at least 10 cells)

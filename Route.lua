@@ -1333,6 +1333,7 @@ local function Hop(s)
   if not (T and T.NextHop and T.Here) then return nil end
   local here = T.Here()
   R.arrowZone = here and here.m
+  R.aimedAt = here and { wx = here.wx, wy = here.wy, inst = here.inst } or nil -- where you were (see Travel's Reaim)
   if not here then return nil end
   local ok, hop = pcall(T.NextHop, here, { m = s.m, x = s.x * 100, y = s.y * 100, wx = s.wx, wy = s.wy, inst = s.inst })
   return ok and hop or nil
@@ -1660,6 +1661,11 @@ function R.Watch()
     local h = R.hop
     local base = h and (h.through or h)
     local moved = here and base and base.far and NS.Travel.Step and NS.Travel.Step(here, base) ~= (h.step or 0)
+    -- or got to where another crossing is the nearer one (off an airship before it docks, say)
+    local s = R.stops[1]
+    if here and here.m == R.arrowZone and not moved and s.x and NS.Travel.MovedOn and NS.Travel.MovedOn(here, R.aimedAt) then
+      moved = NS.Travel.Reaim(here, h, { m = s.m, x = s.x * 100, y = s.y * 100, wx = s.wx, wy = s.wy, inst = s.inst }, R.aimedAt)
+    end
     if here and (here.m ~= R.arrowZone or moved) then
       SetArrow()
       R.UpdatePanel()
@@ -1667,11 +1673,13 @@ function R.Watch()
   end
   if not NS.cdb.route.enabled or R.paused or not R.origin or #R.stops == 0 or IsGhost() then return end
   if UnitOnTaxi and UnitOnTaxi("player") then return end
-  if GetTime() - (R.plannedAt or 0) < R.MIN_REPLAN then return end
   local hbd = NS.HBD()
   if not hbd then return end
   local wx, wy, inst = hbd:GetPlayerWorldPosition()
-  if not wx or inst ~= R.origin.inst then return end
+  if not wx or (IsInInstance and IsInInstance()) then return end
+  -- another continent (a hearthstone, a boat, an airship): the old plan is about the land you left
+  if inst ~= R.origin.inst then return R.Compute(true) end
+  if GetTime() - (R.plannedAt or 0) < R.MIN_REPLAN then return end
   local me = { wx = wx, wy = wy }
   for k = 2, math.min(#R.stops, 60) do
     local s = R.stops[k]

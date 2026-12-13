@@ -173,7 +173,37 @@ end
 function Ar.Go(m, x, y, title)
   if type(m) ~= "number" or type(x) ~= "number" or type(y) ~= "number" then return false end
   Ar.manual = { m = m, x = x, y = y, title = NS.Clean(title or "Your waypoint", 80) }
+  local T = NS.Travel
+  if T and T.Exit then
+    local ok, kind, to = pcall(T.Exit, m, x * 100, y * 100)
+    if ok and kind then Ar.manual.exit, Ar.manual.to = kind, to end
+  end
   Changed()
+  return true
+end
+
+-- A picked boat, airship or zone crossing is behind you once you've been on its side and come out on another: without this the
+-- arrow and the trail would lead you back to it (you rarely stand right on the spot before the ride leaves, and a hearthstone or
+-- a jump off the airship never passes it). Looked at once a second.
+function Ar.Behind()
+  local t = Ar.manual
+  local T = NS.Travel
+  if not (t and t.exit and T and T.Here) or (IsInInstance and IsInInstance()) or (UnitIsGhost and UnitIsGhost("player")) then return false end
+  local here = T.Here()
+  if not here then return false end
+  local near, gone
+  if t.exit == "ride" then
+    near = here.inst == t.to
+    gone = not near
+  else
+    near = T.Canon(here.m) == T.Canon(t.m)
+    gone = T.Canon(here.m) == T.Canon(t.to)
+  end
+  if near then t.there = true return false end
+  if not (gone and t.there) then return false end
+  local name = t.title or "that spot"
+  Ar.Clear()
+  NS.Print("that's behind you now: " .. name .. "." .. (Ar.route and not Ar.route.hidden and " The arrow is back on your route." or ""))
   return true
 end
 
@@ -200,12 +230,19 @@ local function Aim(t)
   local raw = Ar.hopRaw
   local base = raw and (raw.through or raw)
   local moved = base and base.far and T.Step and T.Step(here, base) ~= (raw.step or 0)
-  if Ar.hopAt ~= here.m or moved then
+  local again = Ar.hopAt ~= here.m or moved
+  local goal
+  if again or (T.MovedOn and T.MovedOn(here, Ar.aimedAt)) then
+    local wx, wy, inst = NS.HBD():GetWorldCoordinatesFromZone(t.x, t.y, t.m)
+    goal = wx and { m = t.m, x = t.x * 100, y = t.y * 100, wx = wx, wy = wy, inst = inst } or nil
+    -- ...and where another crossing has become the nearer one, further on in the same zone
+    if not again and goal then again = T.Reaim(here, raw, goal, Ar.aimedAt) end
+  end
+  if again then
     Ar.hopAt = here.m
-    local hbd = NS.HBD()
-    local wx, wy, inst = hbd:GetWorldCoordinatesFromZone(t.x, t.y, t.m)
+    Ar.aimedAt = { wx = here.wx, wy = here.wy, inst = here.inst }
     local ok, hop
-    if wx then ok, hop = pcall(T.NextHop, here, { m = t.m, x = t.x * 100, y = t.y * 100, wx = wx, wy = wy, inst = inst }) end
+    if goal then ok, hop = pcall(T.NextHop, here, goal) end
     Ar.hopRaw = ok and hop or nil
     Ar.hop = ok and hop and { m = hop.m, x = hop.x / 100, y = hop.y / 100, title = hop.label .. ", then " .. (t.title or "?") } or nil
     -- leaving Undercity for further off: its crossing is up in the ruins, so aim at the ruins, not the floor under them
@@ -493,6 +530,7 @@ NS.Setting("The arrow", "Locked in place", "Unlocked, drag it anywhere; Ctrl + w
 
 function Ar:Init()
   Ar.Opts()
+  C_Timer.NewTicker(1, function() NS.Safe("arrow", Ar.Behind) end)
   NS.On("PLAYER_ENTERING_WORLD", function()
     pinKey = "?"
     NS.Debounce("arrow", 2, Changed)

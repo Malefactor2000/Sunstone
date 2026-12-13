@@ -23,6 +23,23 @@ local function Fits(e, slot)
   return false
 end
 
+-- Holding a two-hander, a one-hander or an off-hand item is listed with the partner for the other hand that makes it worth
+-- it (Upgrades.lua): its name, and where it is.
+local FROM = { bags = "in your bags", vendor = "sold by a vendor" }
+local function Name(e) return e.with and (e.name .. " + " .. (e.with.name or "?")) or e.name end
+local function WithText(e)
+  local p = e.with
+  if not p then return nil end
+  local from = FROM[p.from] or (p.from == "quest" and ("a reward from " .. (p.quest or "a quest")))
+    or (p.from == "ah" and ("Auction House, " .. NS.Money(p.price or 0))) or "easy to get"
+  return string.format("With %s in your %s (%s), instead of your two-hander", p.name or "?", e.slots and e.slots[1] == 17 and "main hand" or "off hand", from)
+end
+local function PairKey(e) -- the same two items, whichever of them the entry is for
+  if not e.with then return nil end
+  local a, b = e.id, e.with.id
+  return a < b and (a .. ":" .. b) or (b .. ":" .. a)
+end
+
 local function Gain(e)
   local pct = e.cur and e.cur > 0.5 and string.format(", +%d%%", math.floor(100 * e.gain / e.cur + 0.5)) or ""
   return string.format("+%.1f%s", e.gain, pct)
@@ -102,11 +119,12 @@ G.ArmorKind = ArmorKind
 local TRAIN_HEAD = "Learn the weapon skill first"
 
 local function Entry(e, long, level)
-  local row = { t = string.format("%s  (%s)", e.name, Gain(e)), d = SourceText(e, long), i = e.id, q = e.quality }
+  local row = { t = string.format("%s  (%s)", Name(e), Gain(e)), d = SourceText(e, long), i = e.id, q = e.quality }
+  if e.with then row.d = WithText(e) .. ".\n" .. row.d end
   local ak = ArmorKind(e.id)
   if ak then row.t = row.t .. "  " .. ak end
   if (e.reqLevel or 0) > level then row.d = "Wearable at level " .. e.reqLevel .. ". " .. row.d end
-  local link = long and NS.CharSheet and select(2, NS.GetItemInfo(e.id))
+  local link = long and not e.with and NS.CharSheet and select(2, NS.GetItemInfo(e.id)) -- (a pair: what the one item changes alone misleads)
   local change = link and NS.CharSheet.ChangeText(link, 5)
   if change then row.d = "|cff" .. NS.HEX.good .. change .. "|r\n" .. row.d end
   if e.two then row.t = row.t .. "  two-handed" end
@@ -223,10 +241,19 @@ function G.ListRows(mode)
   local level, rows = UnitLevel("player"), {}
   local all = NS.Upgrades and NS.Upgrades.all or {}
   local st = Status()
-  local function Head(e) return string.format("%s  (%s)", e.name, Gain(e)) end
+  local function Head(e) return string.format("%s  (%s)", Name(e), Gain(e)) end
+  local listed = {} -- a pair is listed once, under whichever of its two items comes first
   local function Row(e, d)
     local ak = ArmorKind(e.id)
+    if e.with then d = WithText(e) .. ". " .. d end
     return { t = Head(e), d = e.slot .. (ak and (", " .. ak) or "") .. "  ·  " .. d, i = e.id, q = e.quality, key = "item" .. e.id }
+  end
+  local function Fresh(e)
+    local k = PairKey(e)
+    if not k then return true end
+    if listed[k] then return false end
+    listed[k] = true
+    return true
   end
   if mode == "ah" then
     local list = {}
@@ -259,7 +286,7 @@ function G.ListRows(mode)
     end
     for _, e in pairs(bySlot) do list[#list + 1] = e end
     table.sort(list, function(a, b) return a.gain > b.gain end)
-    for _, e in ipairs(list) do rows[#rows + 1] = Row(e, SourceText(e)) end
+    for _, e in ipairs(list) do if Fresh(e) then rows[#rows + 1] = Row(e, SourceText(e)) end end
   else
     if mode == "value" then
       table.sort(now, function(a, b) return a.gain / (a.src.mins + 5) > b.gain / (b.src.mins + 5) end)
@@ -270,7 +297,7 @@ function G.ListRows(mode)
     for _, e in ipairs(now) do
       local key = e.slots[1]
       -- an item only counts if it beats every one listed before it for the same slot
-      if not top[key] or e.gain > top[key] * 1.05 then
+      if (not top[key] or e.gain > top[key] * 1.05) and Fresh(e) then
         top[key] = e.gain
         rows[#rows + 1] = Row(e, SourceText(e))
         n = n + 1
@@ -280,7 +307,7 @@ function G.ListRows(mode)
     table.sort(random, function(a, b) return a.gain > b.gain end)
     if #random > 0 then
       rows[#rows + 1] = { h = "Random drops" }
-      for k = 1, math.min(#random, 6) do rows[#rows + 1] = Row(random[k], SourceText(random[k])) end
+      for k = 1, math.min(#random, 6) do if Fresh(random[k]) then rows[#rows + 1] = Row(random[k], SourceText(random[k])) end end
     end
   end
   table.sort(later, function(a, b)

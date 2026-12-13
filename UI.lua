@@ -20,6 +20,7 @@ local TABS = { -- key, name, icon (game icons, so you can see at a glance which 
   { "collect", "Collections", I .. "INV_Box_PetCarrier_01" },
   { "class", "Class", I .. "INV_Misc_Book_09" }, { "talents", "Talents", I .. "INV_Misc_Book_11" },
   { "quests", "Quests", I .. "INV_Misc_Note_01" },
+  { "events", "Events", function() return NS.ItemIcon(NS.Events and NS.Events.ICON_ITEM) or I .. "INV_Misc_Note_02" end }, -- (a Darkmoon Faire ticket)
 }
 -- The Quests tab's order for the route: what the arrow and the map point you to next
 local OPTIMIZE = {
@@ -964,7 +965,7 @@ function W.Refresh()
       or tab == "xp" and NS.Lists.XPRows or tab == "grind" and NS.Lists.GrindRows or tab == "gold" and NS.Lists.GoldRows
       or tab == "prof" and NS.Professions.Rows or tab == "factions" and NS.Factions2.Rows or tab == "class" and NS.Class.Rows
       or tab == "collect" and NS.Collect.Rows or tab == "dungeons" and NS.Dungeons.Rows or tab == "guide" and NS.Guide.Rows
-      or tab == "party" and NS.Party and NS.Party.Rows
+      or tab == "party" and NS.Party and NS.Party.Rows or tab == "events" and NS.Events and NS.Events.Rows
     local ok, list = pcall(make or function() return {} end)
     if ok and type(list) == "table" then rows = list
     else NS.Error(tab .. " tab", list); rows = { { t = "Something went wrong on this tab", d = "Type /sun errors to see what.", still = true } } end
@@ -1044,15 +1045,34 @@ local function Tab(parent, key, label, icon)
   b.edge:SetPoint("TOPRIGHT", -5, -1)
   b.edge:SetHeight(2)
   b.icon = b:CreateTexture(nil, "ARTWORK")
-  b.icon:SetSize(16, 16)
-  b.icon:SetPoint("LEFT", 6, 0)
-  b.icon:SetTexture(icon)
+  b.icon:SetTexture(type(icon) == "function" and icon() or icon)
   b.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
   b.label = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-  b.label:SetPoint("LEFT", b.icon, "RIGHT", 4, 0)
   b.label:SetText(label)
-  local w = b.label.GetStringWidth and b.label:GetStringWidth()
-  b:SetWidth(((type(w) == "number" and w > 0) and w or #label * 6) + 33) -- (eleven tabs have to fit)
+  local function NameWidth()
+    local w = b.label.GetStringWidth and b.label:GetStringWidth()
+    return (type(w) == "number" and w > 0) and w or #label * 6
+  end
+  b.nameW = NameWidth()
+  -- room: what the icon and the space round the name take (33 = 6 | icon 16 | 4 | name | 7, down to 25 = 4 | 14 | 3 | name | 4);
+  -- size: the name's letters (1 = as usual)
+  function b:Lay(room, size)
+    local icon = room >= 29 and 16 or 14
+    local rest = room - icon
+    local left = math.floor(rest * 6 / 17 + 0.5)
+    local gap = math.floor(rest * 4 / 17 + 0.5)
+    self.icon:ClearAllPoints()
+    self.icon:SetSize(icon, icon)
+    self.icon:SetPoint("LEFT", left, 0)
+    self.label:ClearAllPoints()
+    self.label:SetPoint("LEFT", self.icon, "RIGHT", gap, 0)
+    if size and size < 1 and self.label.GetFont and self.label.SetFont then
+      local file, pt, flags = self.label:GetFont()
+      if file and pt then self.label:SetFont(file, pt * size, flags) end
+    end
+    self:SetWidth(NameWidth() + room)
+  end
+  b:Lay(33)
   function b:SetActive(on)
     self.active = on
     self.bg:SetColor(on and C.hover or C.surface)
@@ -1272,15 +1292,31 @@ local function Build()
   frame.share:SetPoint("TOPRIGHT", -424, -12)
   frame.share:HookScript("OnEnter", function(self) if NS.Share then NS.Share.Tip(self) end end)
   frame.share:HookScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
-  -- the main tabs, standing on the gold line
+  -- the main tabs, standing on the gold line. As wide as their names when they all fit across; when they wouldn't,
+  -- every tab gives up a little of the space round its name, then its icon a little, and only then are the names
+  -- a touch smaller.
   frame.tabs = {}
-  local x = 12
+  local made, names = {}, 0
   for _, t in ipairs(TABS) do
     local b = Tab(frame, t[1], t[2], t[3])
-    b:SetPoint("BOTTOMLEFT", frame, "TOPLEFT", x, -BAND_H)
-    x = x + b:GetWidth() + 3
+    made[#made + 1] = b
+    names = names + b.nameW
     frame.tabs[t[1]] = b
   end
+  local n, across = #made, WIDTH - 24
+  local apart = 3
+  local room = math.floor((across - names - (n - 1) * apart) / n)
+  if room < 25 then apart = 2; room = math.floor((across - names - (n - 1) * apart) / n) end
+  local size = 1
+  if room < 25 then size, room = math.max(0.8, (across - (n - 1) * apart - n * 25) / names), 25 end
+  room = math.min(33, room)
+  local x = 12
+  for _, b in ipairs(made) do
+    if room < 33 or size < 1 then b:Lay(room, size) end
+    b:SetPoint("BOTTOMLEFT", frame, "TOPLEFT", x, -BAND_H)
+    x = x + b:GetWidth() + apart
+  end
+  W.tabsRight = x - apart -- (where the last one ends, for the tests)
   frame.tabGap = frame:CreateTexture(nil, "OVERLAY") -- hides the line under the open tab
   frame.tabGap:SetColorTexture(C.hover[1], C.hover[2], C.hover[3], 1)
   frame.tabGap:SetHeight(2)

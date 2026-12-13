@@ -90,14 +90,32 @@ local function Learn(hbd, inst, x, y)
   end
 end
 
+-- A way nobody can walk isn't a crossing: standing on a boat or airship that moves, or a long drop or float through the air
+-- (the Skyborne off an airship), three looks in a row, a second apart (so a jump or a stop doesn't count).
+local off, was = 0, nil
+function Tk.Afoot(x, y, inst)
+  local speed = GetUnitSpeed and GetUnitSpeed("player")
+  if type(speed) ~= "number" or (issecretvalue and issecretvalue(speed)) then speed = nil end
+  local now = GetTime()
+  local carried = false
+  if speed and was and was.i == inst then
+    carried = sqrt((x - was.x) ^ 2 + (y - was.y) ^ 2) > speed * max(now - was.t, 1) * 1.6 + 6
+  end
+  was = { x = x, y = y, i = inst, t = now }
+  off = (carried or (IsFalling and IsFalling() == true)) and off + 1 or 0
+  return off < 3
+end
+
 function Tk.Tick()
   local hbd = NS.HBD()
   if not hbd or (IsInInstance and IsInInstance()) then recent = {} return end
   if (UnitOnTaxi and UnitOnTaxi("player")) or (UnitIsGhost and UnitIsGhost("player")) then last = nil; recent = {} return end
   local x, y, inst = hbd:GetPlayerWorldPosition()
   if not x or not inst then return end
+  local afoot = Tk.Afoot(x, y, inst)
+  if not afoot then recent = {} end
   if Tk.Add(inst, x, y) then
-    Learn(hbd, inst, x, y)
+    if afoot then Learn(hbd, inst, x, y) end
     if Tk.On() then Tk.Draw() end
   end
 end

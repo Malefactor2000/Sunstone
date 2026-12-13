@@ -116,6 +116,9 @@ function P.Tick()
   if not was or was.inst ~= inst then return end
   local d = sqrt((x - was.x) ^ 2 + (y - was.y) ^ 2)
   if d < 1 or d > JUMP or d > FASTEST * max(now - was.t, STEP) then return end
+  -- moved without walking: an airship or boat easing into its dock, a lift
+  local speed = GetUnitSpeed and GetUnitSpeed("player")
+  if type(speed) == "number" and not (issecretvalue and issecretvalue(speed)) and speed == 0 then return end
   local ax, ay = N.Cell(was.x, was.y)
   local bx, by = N.Cell(x, y)
   local steps = max(abs(bx - ax), abs(by - ay)) * 2 + 1
