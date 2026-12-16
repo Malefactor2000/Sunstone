@@ -1,5 +1,6 @@
 -- Sunstone: a hunter's heads-up when a beast that teaches a pet skill you haven't learned yet is close: on screen (a nameplate, your target, under
--- the mouse), or one of the spots it stands at is within about 75 yards. Said across the top of the screen for a few seconds and once in chat, then
+-- the mouse), or one of the spots it stands at is within about 75 yards. A rare is only mentioned once it's really on screen: it's usually not
+-- up, so its spot alone says nothing (a player kept hearing about Mystmane with no bear there, 16 December 2026). Said across the top of the screen for a few seconds and once in chat, then
 -- nothing more about that beast for half an hour. Only for a character playing a hunter, and it can be turned off (Settings, Hunter pets).
 -- It only looks and tells: it never targets, tracks, moves or clicks anything.
 
@@ -22,10 +23,15 @@ function Bw.On() return Hunter() and not (NS.cdb and NS.cdb.beastWatch == false)
 ---------------------------------------------------------------------------
 -- Who teaches what (the pet data's lists of beasts for each rank)
 ---------------------------------------------------------------------------
-local teach, info, skillSet -- teach[npc] = { { skill, rank }, ... }; info[npc] = { name, lv, lo, m, x, y }; skillSet[skill] = true
+local teach, info, skillSet, rare -- teach[npc] = { { skill, rank }, ... }; info[npc] = { name, lv, lo, m, x, y }; skillSet[skill] = true; rare[npc] = true
 local function Index()
   if teach then return end
-  teach, info, skillSet = {}, {}, {}
+  teach, info, skillSet, rare = {}, {}, {}, {}
+  local P = List(_G.SunstonePets)
+  for _, b in ipairs(List(P.rares)) do if tonumber(b[1]) then rare[tonumber(b[1])] = true end end
+  for _, f in ipairs(List(P.families)) do
+    for _, b in ipairs(List(f.tames)) do if b.rare and tonumber(b[1]) then rare[tonumber(b[1])] = true end end
+  end
   for _, a in ipairs(List(_G.SunstonePets and _G.SunstonePets.abilities)) do
     for k, r in ipairs(List(a.ranks)) do
       for _, b in ipairs(List(r[4])) do
@@ -34,6 +40,7 @@ local function Index()
           skillSet[a.n] = true
           local t = teach[npc] or {}
           teach[npc] = t
+          if b.rare then rare[npc] = true end
           t[#t + 1] = { a.n, k }
           info[npc] = info[npc] or { name = b[2], lv = b[3], lo = tonumber(tostring(b[3] or ""):match("%d+")), m = tonumber(b[5]), x = tonumber(b[6]), y = tonumber(b[7]) }
         end
@@ -42,6 +49,7 @@ local function Index()
   end
 end
 function Bw.Teaches(npc) Index() return List(teach[npc]) end
+function Bw.Rare(npc) Index() return rare[npc] == true end -- (or hidden, or a named one others hunt: not always there)
 
 -- each rank's spell number, from the client's own tables
 local function Ids(skill)
@@ -233,7 +241,7 @@ local function OnMap(m)
   return t
 end
 
--- a spot a teacher stands at within range (not in a fight, not on a flight)
+-- a spot a teacher stands at within range (not in a fight, not on a flight); never a rare's, which is usually empty
 function Bw.Look()
   if not Bw.On() then return end
   if UnitAffectingCombat and UnitAffectingCombat("player") then return end
@@ -241,7 +249,7 @@ function Bw.Look()
   local here = E.Here()
   if not (here and here.m) then return end
   for npc, pts in pairs(OnMap(here.m)) do
-    if not Recent(npc) then
+    if not rare[npc] and not Recent(npc) then
       for _, p in ipairs(pts) do
         local y = E.Yards(here, p)
         if y and y <= RANGE then
@@ -278,6 +286,6 @@ function Bw:Init()
   if C_Timer.NewTicker then C_Timer.NewTicker(TICK, function() NS.Safe("beast watch", Bw.Look) end) end
   NS.Setting("Hunter pets", "Heads-up near beasts that teach a new skill",
     "When a beast that teaches a pet skill you haven't learned is within about " .. RANGE .. " yards, it says so across the top of the screen and once in "
-    .. "chat. Only beasts you could tame now; each one at most every half hour. Hunters only.",
+    .. "chat. A rare one only once it's on your screen, since it often isn't up. Only beasts you could tame now; each one at most every half hour. Hunters only.",
     function() return Bw.On() end, function(v) NS.cdb.beastWatch = v and true or false end)
 end
