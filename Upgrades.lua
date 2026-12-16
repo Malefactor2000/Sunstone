@@ -450,6 +450,316 @@ local function Pair(id, equipLoc, score, weights, class)
   return { gain = p and (score + p.score - twoScore) or nil, with = p, word = word, two = twoScore, link = two }
 end
 
+---------------------------------------------------------------------------
+-- Item sets: putting a piece on can reach a set bonus, and swapping one out can lose one. Bonuses with stats are counted (SetData.lua's
+-- s lists, from OneForAll's data), as on the Sets page. An effect such as a proc or a heal has no number, so it only counts if you
+-- say you keep it (the slot view on Your character): then nothing that would take you below it is offered (15 December 2026: a
+-- player keeps Embrace of the Viper's 4-piece heal, but not its 5-piece stun).
+---------------------------------------------------------------------------
+local KEEP_LOSS = 1000 -- (what losing a bonus you keep counts as: far more than any piece's stats, so it's never an upgrade)
+local function KeepKey(st, need) return tostring(st.id or st.n) .. ":" .. tostring(need) end
+function U.Kept(st, need)
+  local k = NS.cdb and type(NS.cdb.keepBonus) == "table" and NS.cdb.keepBonus
+  return k and st and k[KeepKey(st, need)] == true or false
+end
+function U.SetKeep(st, need, on)
+  if not (NS.cdb and st) then return end
+  NS.cdb.keepBonus = type(NS.cdb.keepBonus) == "table" and NS.cdb.keepBonus or {}
+  NS.cdb.keepBonus[KeepKey(st, need)] = on and true or nil
+  if U.Evaluate then U.Evaluate() end
+end
+function U.StatBonus(st, need) -- the bonus's stats, or nil when it's an effect with no number
+  for _, b in ipairs(type(st.s) == "table" and st.s or {}) do if type(b) == "table" and b[1] == need then return b[2] end end
+end
+---------------------------------------------------------------------------
+-- What a set bonus with no stat list is worth to you (15 December 2026, a player: "evaluating and making a judgement call of how much that effect
+-- would help your play style"). Plain stats written as words count as stats. A proc or a heal is turned into points the same way stats are:
+-- how often it goes off (the text's chance, or about once a minute when the game files don't say), what it does (damage a second, health you
+-- don't lose, mana a second), and how much of your playing it can touch, which comes from your talent goal's own weights: a hunter whose goal
+-- gives melee no weight never sets off a melee proc. -> worth, why (why = nil: not judged, worth 0)
+---------------------------------------------------------------------------
+local FIGHT = 30        -- seconds: a fight at your level, alone (judgement)
+local SWING = 2.5       -- seconds between your auto attacks (judgement: a usual weapon)
+local CAST = 2.5        -- seconds between spells for a caster; a hunter's shots that count as spells: one every 6 s
+local PPM_GUESS = 1     -- procs a minute when the game files don't give a chance
+local LOW = 0.5         -- what a once-in-minutes safety net is worth, against the same health as Stamina
+local WORD = { strength = "ITEM_MOD_STRENGTH_SHORT", agility = "ITEM_MOD_AGILITY_SHORT", stamina = "ITEM_MOD_STAMINA_SHORT",
+               intellect = "ITEM_MOD_INTELLECT_SHORT", spirit = "ITEM_MOD_SPIRIT_SHORT", armor = "RESISTANCE0_NAME",
+               ["attack power"] = "ITEM_MOD_ATTACK_POWER_SHORT", ["ranged attack power"] = "ITEM_MOD_RANGED_ATTACK_POWER_SHORT",
+               ["critical strike chance"] = "PCT_ITEM_MOD_CRIT_RATING_SHORT", ["chance to hit"] = "PCT_ITEM_MOD_HIT_RATING_SHORT" }
+local AGAINST = { undead = 0.25, demons = 0.1, humanoids = 0.35, beasts = 0.3, dragonkin = 0.05, elementals = 0.1, giants = 0.05 } -- of what you fight
+local CONTROL = { stun = { 1, "stun" }, flee = { 1, "fear" }, freez = { 0.3, "root" }, immobiliz = { 0.3, "root" }, silenc = { 0.3, "silence" },
+                  disarm = { 0.5, "disarm" } }
+local CLASS_SPELL = { "cooldown of your", "duration of your", "cast time of your", "cast time on your", "cost of your", "radius of", "^your %a[%a ']- spell",
+                      "^your %a[%a ']- ability", "forbearance", "mana cost of your", "threat", "your %a+ totem" }
+local function Style(class, w) -- how much of your playing is melee, ranged auto attacks, and spells; what a point of melee damage a second is worth
+  local kind = DPS_KIND[class]
+  local melee, ranged, casts, meleeW
+  if kind == "ranged" then -- a hunter: the goal's weight on a melee weapon against the one on the bow says how much of it is melee
+    local m, r = w.dpsmelee or 0, w.dps or 0
+    melee, ranged, meleeW = (m + r) > 0 and m / (m + r) or 0, 1, m
+    casts = 1 / 6
+  elseif kind then -- casters with a wand
+    melee, ranged, meleeW, casts = 0, 0, 0, 1 / CAST
+  else
+    meleeW = w.dpsmelee or w.dps or 0
+    melee, ranged = meleeW > 0 and 1 or 0, 0
+    casts = ((w.sp or 0) > 0.3 or (w.heal or 0) > 0.3) and 1 / CAST or 0
+  end
+  return melee, ranged, casts, meleeW
+end
+local function EnemyDps(L)
+  local e = type(_G.SunstoneChar) == "table" and type(_G.SunstoneChar.enemy) == "table" and _G.SunstoneChar.enemy[math.max(1, math.min(63, L))]
+  return e and e[3] and e[4] and e[4] > 0 and e[3] / e[4] or 10
+end
+local function Num(x) return tonumber(x or "") end
+local judged, judgedN = {}, 0
+function U.EffectWorth(text, w, class, level)
+  if type(text) ~= "string" or type(w) ~= "table" then return 0 end
+  class = class or select(2, UnitClass("player"))
+  level = level or UnitLevel("player") or 1
+  local key = text .. "|" .. tostring(w) .. class .. level
+  if judged[key] then return judged[key][1], judged[key][2] end
+  local t = text:lower():gsub("%s*%(.-%)%s*$", "")
+  local full = text:lower()
+  local v, why = 0, nil
+  local function Stat(stats, how) v, why = U.StatsScore(stats, w), how or "a plain stat" end
+  local n, word = t:match("^%+(%d+) ([%a ]-)%.?$")
+  local vs = t:match("against (%a+)") or t:match("when fighting (%a+)")
+  local melee, ranged, casts, meleeW = Style(class, w)
+  local isClass
+  for _, pat in ipairs(CLASS_SPELL) do if t:match(pat) then isClass = true end end
+  if t:match("player") then
+    why = "it only counts against other players, so it isn't counted"
+  elseif isClass then
+    why = "it changes one of your class's own spells or abilities, so it isn't judged"
+  elseif n and WORD[word] then
+    Stat({ [WORD[word]] = Num(n) })
+  elseif t:match("^%+(%d+) attack power against") or t:match("spells and effects by up to (%d+) when fighting") then
+    local f = AGAINST[vs or ""] or 0.1
+    local amt = Num(t:match("^%+(%d+)") or t:match("up to (%d+)"))
+    Stat({ [t:match("spell") and "ITEM_MOD_SPELL_POWER_SHORT" or "ITEM_MOD_ATTACK_POWER_SHORT"] = amt })
+    v = v * f
+    why = string.format("only against %s: counted as %d%% of the time", vs or "some enemies", f * 100 + 0.5)
+  elseif t:match("^improves your chance to hit with spells by ([%d%.]+)%%") then
+    Stat({ PCT_ITEM_MOD_HIT_SPELL_RATING_SHORT = Num(t:match("by ([%d%.]+)%%")) })
+  elseif t:match("^improves your chance to get a critical strike with spells by ([%d%.]+)%%") then
+    Stat({ PCT_ITEM_MOD_SPELL_CRIT_RATING_SHORT = Num(t:match("by ([%d%.]+)%%")) })
+  elseif t:match("^improves your chance to hit by ([%d%.]+)%%") then
+    Stat({ PCT_ITEM_MOD_HIT_RATING_SHORT = Num(t:match("by ([%d%.]+)%%")) })
+  elseif t:match("^improves your chance to get a critical strike by ([%d%.]+)%%") then
+    Stat({ PCT_ITEM_MOD_CRIT_RATING_SHORT = Num(t:match("by ([%d%.]+)%%")) })
+  elseif t:match("^restores (%d+) mana per 5 sec") then
+    Stat({ ITEM_MOD_MANA_REGENERATION_SHORT = Num(t:match("^restores (%d+)")) })
+  elseif t:match("^restores (%d+) health per 5 sec") then
+    Stat({ ITEM_MOD_HEALTH_REGENERATION_SHORT = Num(t:match("^restores (%d+)")) })
+  elseif t:match("^increased defense %+(%d+)") then
+    Stat({ PCT_ITEM_MOD_DEFENSE_SKILL_RATING_SHORT = Num(t:match("%+(%d+)")) })
+  elseif t:match("^increases damage and healing done by magical spells and effects by up to (%d+)%.?$") then
+    Stat({ ITEM_MOD_SPELL_POWER_SHORT = Num(t:match("up to (%d+)")) })
+  elseif t:match("^increased %a[%a%- ]* %+%d+") then
+    why = "a point of weapon skill: too small to count"
+  elseif t:match("resistance") and t:match("^%+") then
+    why = "resistances only matter in a few fights, so they aren't counted"
+  elseif t:match("melee attacks to be dodged or parried by ([%d%.]+)%%") then
+    Stat({ PCT_ITEM_MOD_HIT_RATING_SHORT = Num(t:match("by ([%d%.]+)%%")) })
+    v = v * melee
+    why = melee > 0 and "about like the same hit chance, for your melee" or "it only helps in melee, and your goal's weights give melee nothing"
+  elseif t:match("^increases your attack speed and casting speed by") then
+    Stat({ PCT_ITEM_MOD_HASTE_RATING_SHORT = Num(t:match("by ([%d%.]+)%%")) })
+    if v == 0 then why = "attack and casting speed: your goal's weights have no number for it yet, so it isn't counted" end
+  else
+    -- a proc or a heal: how often, and on what
+    local chance = Num(full:match("proc chance: ([%d%.]+)%%") or t:match("a ([%d%.]+)%% chance")) or (t:match("high chance") and 50)
+    local cd = full:match("(%d+)m cooldown") and Num(full:match("(%d+)m cooldown")) * 60 or Num(full:match("(%d+)s cooldown"))
+      or (t:match("once every (%d+) min") and Num(t:match("once every (%d+) min")) * 60) or Num(t:match("once every (%d+) sec"))
+    local guessed = not chance
+    local rate, on -- procs a second, while fighting; what sets it off
+    local function Per(perSec) return chance and chance / 100 * perSec or PPM_GUESS / 60 end
+    if t:match("below") and (t:match("health") or t:match("mana")) and (t:match("at or below") or t:match("falls below")) then
+      rate, on = "low", "a safety net when you're low"
+    elseif t:match("struck") or t:match("taking damage") then
+      rate, on = Per(1 / 2), "when you're hit"
+      if t:match("harmful spell") then rate = rate * 0.2 end
+    elseif t:match("melee") and (t:match("ranged") or t:match("autoattack")) and not t:match("spell") then
+      rate, on = Per(1 / SWING) * math.max(melee, ranged), "on your auto attacks"
+    elseif t:match("^your attacks") or t:match("^attacks") then
+      rate, on = Per(1 / SWING) * math.max(melee, ranged), "on your attacks"
+    elseif t:match("spell") and not t:match("melee") then
+      rate, on = casts > 0 and Per(casts) or 0, "on your spells"
+    elseif t:match("melee") or t:match("chance on hit") or t:match("on hit") then
+      rate, on = Per(1 / SWING) * melee, "in melee"
+      if t:match("from behind") then rate = rate * 0.5 end
+    end
+    if type(rate) == "number" and rate > 0 and cd then rate = 1 / (1 / rate + cd) end -- it waits out its cooldown, then has to go off again
+    local a, b = t:match("(%d+) to (%d+)")
+    local amount = a and (Num(a) + Num(b)) / 2 or Num(t:match("restore (%d+)") or t:match("restoring (%d+)") or t:match("absorb%a* (%d+)")
+      or t:match("energize you for (%d+)") or t:match("for (%d+) damage") or t:match("(%d+) %a+ damage"))
+    local ctl
+    if not (t:match("remove") or t:match("against you") or t:match("from yourself")) then
+      for k, c in pairs(CONTROL) do if t:match(k) then ctl = c end end
+    end
+    local dur = Num(t:match("for ([%d%.]+) sec"))
+    local buffStat, buffN = nil, nil
+    for word2, stat in pairs(WORD) do
+      local x = t:match("increase%a* your " .. word2 .. " by ([%d%.]+)") or t:match("gain ([%d%.]+)%%? " .. word2)
+      if x and dur then buffStat, buffN = stat, Num(x) end
+    end
+    local stacks = Num(t:match("stacking up to (%d+)"))
+    if buffN and stacks then buffN = buffN * stacks * 0.5 end -- it builds up during the fight: about half the stacks on average
+    local buffHit = dur and t:match("your melee attacks to deal (%d+)")
+    local assumed = guessed and " (how often isn't in the game files: assumed about once a minute)" or ""
+    if not rate then
+      why = "what it does depends on one spell or on how you play it, so it isn't judged"
+    elseif rate == "low" then
+      local hp = Num(t:match("(%d+) health")) or Num(t:match("absorb%a* (%d+)")) or 0
+      local mana = Num(t:match("(%d+) mana")) or (t:match("health and mana") and hp) or 0
+      v = (hp / 10 * (w.sta or 0) + mana / 60 * (w.mp5 or 0)) * LOW
+      local what = (hp > 0 and (hp .. (t:match("absorb") and " damage soaked" or " health")) or "") .. ((hp > 0 and mana > 0) and " and " or "") .. (mana > 0 and (mana .. " mana") or "")
+      why = string.format("%s when you're low: counted as half its size, since it can only help once in a while", what)
+    elseif rate <= 0 then
+      why = on == "in melee" and "it only goes off in melee, and your goal's weights give melee nothing" or "your build doesn't set it off"
+    elseif buffStat or buffHit then -- a short buff: how much of the fight it's up
+      local up = math.min(1, rate * dur)
+      if buffHit then
+        local dps = Num(buffHit) / SWING * melee * up
+        v = dps * meleeW
+        why = string.format("about %.1f damage a second (up %d%% of the time%s)", dps, up * 100 + 0.5, melee < 1 and string.format(", you in melee %d%% of it", melee * 100 + 0.5) or "")
+      else
+        Stat({ [buffStat] = buffN })
+        v = v * up
+        why = string.format("the buff is up about %d%% of the time %s%s", up * 100 + 0.5, on, assumed)
+      end
+    elseif ctl then
+      local saved = EnemyDps(level) * (dur or 1) * rate * FIGHT * ctl[1] -- health you don't lose in a fight
+      v = saved / 10 * (w.sta or 0)
+      why = string.format("a %s s %s %s, about %.1f a minute while you fight%s: about %d health saved a fight", tostring(dur or 1), ctl[2], on, rate * 60, assumed, saved + 0.5)
+      if melee > 0 and melee < 1 and on == "in melee" then why = why .. string.format(", with you in melee about %d%% of the time", melee * 100 + 0.5) end
+    elseif amount and (t:match("damage") or t:match("bleed")) and not t:match("heal") and not t:match("absorb") then
+      local dps = amount * rate
+      local per = ((on == "in melee" or t:match("melee")) and meleeW) or (on == "on your auto attacks" and (w.dps or meleeW)) or ((w.sp or 0) * 3)
+      v = dps * per
+      why = string.format("about %.1f damage a second %s%s", dps, on, assumed)
+    elseif amount and t:match("mana") and not t:match("heal") and not t:match("absorb") then
+      local mp5 = amount * rate * 5
+      v = mp5 * (w.mp5 or 0)
+      why = string.format("about %.0f mana every 5 seconds %s%s", mp5, on, assumed)
+    elseif amount and (t:match("heal") or t:match("health") or t:match("absorb")) then
+      local hps = amount * rate
+      v = hps * FIGHT / 10 * (w.sta or 0)
+      why = string.format("about %d health a fight %s%s", hps * FIGHT + 0.5, on, assumed)
+    else
+      why = "what it does (a resource, a short buff, freeing yourself) depends on how you play it, so it isn't judged"
+    end
+  end
+  if judgedN >= 3000 then judged, judgedN = {}, 0 end
+  judged[key], judgedN = { v, why }, judgedN + 1
+  return v, why
+end
+-- What one bonus of a set is worth to you -> worth, why, kind ("stats", "effect"), the talent goal it was judged for
+function U.BonusWorth(st, need, w)
+  local spec
+  if not w then w, spec = Weights(select(2, UnitClass("player")), UnitLevel("player") or 1) end
+  local stats = U.StatBonus(st, need)
+  if stats then return U.StatsScore(stats, w), nil, "stats", spec end
+  for _, b in ipairs(type(st.b) == "table" and st.b or {}) do
+    if type(b) == "table" and b[1] == need then
+      local v, why = U.EffectWorth(b[2], w)
+      return v or 0, why, "effect", spec
+    end
+  end
+  return 0, nil, nil, spec
+end
+-- How a judged effect reads: "Worth about +3.1 to you", "Worth about nothing to you", "Not counted"
+function U.Verdict(v, why)
+  if type(why) == "string" and (why:find("isn't judged", 1, true) or why:find("counted", 1, true) and not why:find("counted as", 1, true)
+     or why:find("too small", 1, true) or why:find("no number", 1, true)) then
+    return "Not counted", false
+  end
+  if (v or 0) >= 0.05 then return string.format("Worth about +%.1f to you", v), true end
+  return "Worth about nothing to you", false
+end
+local setOf, setIds -- item id -> its set; set -> { [item id] = true }
+local function SetOf(id)
+  if not setOf then
+    setOf, setIds = {}, {}
+    local src = type(_G.SunstoneSets) == "table" and _G.SunstoneSets.sets
+    for _, st in ipairs(type(src) == "table" and src or {}) do
+      if type(st) == "table" and type(st.i) == "table" then
+        local ids = {}
+        for _, it in ipairs(st.i) do
+          if type(it) == "table" and type(it[1]) == "number" then ids[it[1]] = true; setOf[it[1]] = st end
+        end
+        setIds[st] = ids
+      end
+    end
+  end
+  return id and setOf[id] or nil
+end
+-- What the set bonuses reached (or lost) are worth if item id goes into slot; a two-hander also empties the off hand (alsoEmpty).
+-- -> worth (0 when no set is involved), the item's own set name
+local function SetDelta(id, slot, weights, alsoEmpty)
+  if not id or not slot then return 0 end
+  local mine = SetOf(id)
+  local cur = GetInventoryItemID("player", slot)
+  local cur2 = alsoEmpty and GetInventoryItemID("player", alsoEmpty) or nil
+  local sets = {}
+  for _, st in ipairs({ mine or false, SetOf(cur) or false, SetOf(cur2) or false }) do if st then sets[st] = true end end
+  if not next(sets) then return 0 end -- (the usual case: nothing to do with a set)
+  local before, after = {}, {}
+  for sl = 1, 19 do before[sl] = GetInventoryItemID("player", sl); after[sl] = before[sl] end
+  after[slot] = id
+  if alsoEmpty then after[alsoEmpty] = nil end
+  local d = 0
+  for st in pairs(sets) do
+    local ids = setIds[st]
+    local function Count(t) -- pieces worn (the same item twice counts once)
+      local n, seen = 0, {}
+      for sl = 1, 19 do
+        local x = t[sl]
+        if x and ids[x] and not seen[x] then seen[x], n = true, n + 1 end
+      end
+      return n
+    end
+    local b, a = Count(before), Count(after)
+    if a ~= b then
+      for _, bonus in ipairs(type(st.s) == "table" and st.s or {}) do
+        local need = type(bonus) == "table" and bonus[1]
+        if type(need) == "number" then
+          if a >= need and b < need then d = d + U.StatsScore(bonus[2], weights)
+          elseif b >= need and a < need then d = d - U.StatsScore(bonus[2], weights) end
+        end
+      end
+      for _, bonus in ipairs(type(st.b) == "table" and st.b or {}) do -- effects: what they're worth to you, or kept whatever they're worth
+        local need = type(bonus) == "table" and bonus[1]
+        if type(need) == "number" and not U.StatBonus(st, need) then
+          local lose, gain = b >= need and a < need, a >= need and b < need
+          if lose or gain then
+            local v = U.EffectWorth(bonus[2], weights) or 0
+            if lose then d = d - v - (U.Kept(st, need) and KEEP_LOSS or 0) else d = d + v end
+          end
+        end
+      end
+    end
+  end
+  return d, mine and mine.n or nil
+end
+U.SetDelta = SetDelta
+U.SetOf = SetOf
+-- The set what you wear in a slot belongs to: the set, how many of its pieces you wear, how many it has
+function U.WornSet(slot)
+  local st = SetOf(GetInventoryItemID("player", slot))
+  if not st then return nil end
+  local ids, n, seen = setIds[st], 0, {}
+  for sl = 1, 19 do
+    local x = GetInventoryItemID("player", sl)
+    if x and ids[x] and not seen[x] then seen[x], n = true, n + 1 end
+  end
+  local total = 0
+  for _ in pairs(ids) do total = total + 1 end
+  return st, n, total
+end
+
 -- How much better an item is than what you wear, for your class and goal (an item in your bags, say); nil = not for you.
 -- Second and third: holding a two-hander, its gain together with the best partner you could easily get, and what that is.
 function U.GainOf(link)
@@ -462,9 +772,9 @@ function U.GainOf(link)
   if equipLoc == "INVTYPE_WEAPONOFFHAND" and not DualWield() then return nil end
   local w = Weights(class, level)
   local sc = Score(link, w, class, KindIn(classID, subClassID, slots[1] == 17))
-  local eq = EquippedScore(slots, w, class, equipLoc)
+  local eq, eqSlot = EquippedScore(slots, w, class, equipLoc)
   local pr = Pair(id, equipLoc, sc, w, class)
-  return eq and sc - eq or nil, pr and pr.gain, pr and pr.word
+  return eq and sc - eq + SetDelta(id, eqSlot, w, equipLoc == TWO and 17 or nil) or nil, pr and pr.gain, pr and pr.word
 end
 
 -- The same for a tooltip, with what it's compared with -> { score, old, gain, oldName, empty, worn, level, train, spec, twoHand } or
@@ -492,7 +802,9 @@ function U.Compare(link)
   if pr then c.pair, c.pairGain, c.pairWord, c.twoName = true, pr.gain, pr.word, (NS.GetItemInfo(pr.link)) end
   local old, slot = EquippedScore(slots, w, class, equipLoc)
   if not old then c.twoHand, c.old = true, 0 return c end
-  c.old, c.gain = old, c.score - old
+  local sd, setName = SetDelta(id, slot, w, equipLoc == TWO and 17 or nil)
+  c.old, c.gain = old, c.score - old + sd
+  if sd > 0.05 or sd < -0.05 then c.setGain, c.setName = sd, setName end
   local on = slot and GetInventoryItemLink("player", slot)
   c.oldName = on and (NS.GetItemInfo(on)) or nil
   c.empty = not on
@@ -614,7 +926,7 @@ local function EvaluateNow()
         local m = eqMemo[equipLoc]
         if not m then m = { EquippedScore(slots, weights, class, equipLoc) }; eqMemo[equipLoc] = m end
         local eq, eqSlot = m[1], m[2]
-        local gain = eq and sc - eq or nil
+        local gain = eq and sc - eq + SetDelta(id, eqSlot, weights, equipLoc == TWO and 17 or nil) or nil
         -- holding a two-hander: a one-hander or an off-hand item counts with the best partner you could easily get
         local with
         if twoScore and equipLoc ~= TWO and (ONE_MAIN[equipLoc] or OffHandOK(equipLoc)) then

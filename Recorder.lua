@@ -23,6 +23,7 @@ NS.Recorder = Rec
 
 local MAX_MOBS, MAX_ITEMS, MAX_QUESTS = 4000, 40, 6000
 local GATHER = { ["skinning"] = true, ["herb gathering"] = true, ["herbalism"] = true, ["mining"] = true, ["fishing"] = true }
+local SKIN_SECS, GATHER_SECS = 6, 15 -- seconds a skinning, and a herb or vein (the step off the path included), aren't quest work
 
 function Rec.DB()
   local r = NS.db.rec
@@ -127,12 +128,22 @@ end
 
 -- Something happened (a kill, loot, XP): run the clock for this kind of play.
 local clock = {}
+local active = 0 -- seconds of play this session, the same clock for every kind (QuestRec.lua times quests with it)
+function Rec.Active() return active end
+-- Something besides fighting and looting out in the world. An errand (a vendor, the bank, the auction house, mail, a trainer,
+-- a flight, crafting, fishing, a loading screen, a town or inn): the stretch up to it isn't play, and the quest timer starts over.
+-- Gathering on the spot (skinning a kill, a herb or vein on the way): secs = the seconds it took, taken off the quest step.
+function Rec.Aside(why, secs)
+  if not secs then clock.at = nil end
+  if NS.QuestRec and NS.QuestRec.Break then NS.QuestRec.Break(why, secs) end
+end
 local function Tick(kind)
   if not kind then return end
   local now = GetTime()
   if clock.kind == kind and clock.at and now - clock.at <= GAP then
     local b = Bucket(kind)
     if b then b.t = b.t + (now - clock.at) end
+    active = active + (now - clock.at)
   end
   clock.kind, clock.at = kind, now
   local r = Run()
@@ -291,6 +302,7 @@ function Rec.Kill(guid)
   side.k = side.k + 1
   Add(kind, "k", 1)
   Tick(kind)
+  if NS.QuestRec and NS.QuestRec.Killed then NS.QuestRec.Killed(npc) end
   local s = seen[guid]
   if s and type(s.level) == "number" and s.level > 0 then
     m.lo = math.min(m.lo or s.level, s.level)
@@ -799,7 +811,9 @@ function Rec:Init()
   NS.On("NAME_PLATE_UNIT_REMOVED", function(unit) CheckUnit(unit) end)
   NS.On("PLAYER_MONEY", OnMoney)
   -- windows that move money (so a group's coin share isn't confused with selling, mail or a trade)
-  local function Opened(name) return function() busy[name] = GetTime() end end
+  local ERRAND = { MERCHANT_SHOW = true, MAIL_SHOW = true, TRADE_SHOW = true, AUCTION_HOUSE_SHOW = true, BANKFRAME_OPENED = true,
+                   TRAINER_SHOW = true, TAXIMAP_OPENED = true } -- (a quest giver's window is quest work, not an errand)
+  local function Opened(name) return function() busy[name] = GetTime(); if ERRAND[name] then Rec.Aside(name) end end end
   local function Closed(name) return function() busy[name] = nil end end
   for _, w in ipairs({ { "MERCHANT_SHOW", "MERCHANT_CLOSED" }, { "MAIL_SHOW", "MAIL_CLOSED" }, { "TRADE_SHOW", "TRADE_CLOSED" },
                        { "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED" }, { "BANKFRAME_OPENED", "BANKFRAME_CLOSED" },
@@ -808,7 +822,18 @@ function Rec:Init()
     NS.On(w[1], Opened(w[1]))
     NS.On(w[2], Closed(w[1]))
   end
-  NS.On("PLAYER_INTERACTION_MANAGER_FRAME_SHOW", function(kind) busy["i" .. tostring(kind)] = GetTime() end)
+  local PI = Enum and Enum.PlayerInteractionType or {}
+  local ERRANDS = {}
+  for _, k in ipairs({ "Merchant", "Banker", "Auctioneer", "MailInfo", "Trainer", "TaxiNode", "GuildBanker", "TradePartner", "Professions" }) do
+    if PI[k] then ERRANDS[PI[k]] = true end
+  end
+  NS.On("PLAYER_INTERACTION_MANAGER_FRAME_SHOW", function(kind)
+    busy["i" .. tostring(kind)] = GetTime()
+    if ERRANDS[kind] then Rec.Aside("errand") end
+  end)
+  for _, ev in ipairs({ "TRADE_SKILL_SHOW", "CRAFT_SHOW", "GUILDBANKFRAME_OPENED" }) do NS.On(ev, function() Rec.Aside(ev) end) end
+  NS.On("PLAYER_UPDATE_RESTING", function() if IsResting and IsResting() then Rec.Aside("town") end end)
+  NS.On("PLAYER_CONTROL_LOST", function() if UnitOnTaxi and UnitOnTaxi("player") then Rec.Aside("flight") end end)
   NS.On("PLAYER_INTERACTION_MANAGER_FRAME_HIDE", function(kind) busy["i" .. tostring(kind)] = nil end)
   NS.On("PLAYER_LOGOUT", function()
     local r = NS.cdb and NS.cdb.run
@@ -825,13 +850,21 @@ function Rec:Init()
   NS.On("UPDATE_FACTION", OnFaction)
   NS.On("MERCHANT_SHOW", function() NS.Safe("vendor prices", Rec.ReadMerchant) end)
   NS.On("MERCHANT_UPDATE", function() NS.Debounce("vendor prices", 0.5, Rec.ReadMerchant) end)
-  NS.On("PLAYER_ENTERING_WORLD", OnWorld)
+  NS.On("PLAYER_ENTERING_WORLD", function(login, reload)
+    -- a loading screen (a dungeon, a boat, a portal) starts the quest timer over; the play clock already keeps dungeons apart
+    if not reload and NS.QuestRec and NS.QuestRec.Break then NS.QuestRec.Break("loading screen") end
+    OnWorld(login, reload)
+  end)
   NS.On("UPDATE_BATTLEFIELD_STATUS", CheckWinner)
   NS.On("PVP_MATCH_COMPLETE", CheckWinner)
   NS.On("UNIT_SPELLCAST_SUCCEEDED", function(unit, _, spellID)
     if unit ~= "player" or not spellID then return end
     local name = NS.SpellName(spellID)
-    if type(name) == "string" and GATHER[name:lower()] then gatherAt = GetTime() end
+    if type(name) == "string" and GATHER[name:lower()] then
+      gatherAt = GetTime()
+      local g = name:lower()
+      if g == "fishing" then Rec.Aside("fishing") else Rec.Aside(g, g == "skinning" and SKIN_SECS or GATHER_SECS) end
+    end
   end)
 end
 

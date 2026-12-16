@@ -174,10 +174,13 @@ local function Own(s)
   return n
 end
 
--- what its counted bonuses are worth, with all the pieces
+-- what its bonuses are worth to you, with all the pieces: stats, and the effects Sunstone can judge (Upgrades.lua, U.EffectWorth)
 local function BonusWorth(s)
   local v = 0
   for _, b in ipairs(List(s.s)) do v = v + S.Worth(b[2]) end
+  for _, b in ipairs(List(s.b)) do
+    if type(b) == "table" and type(b[1]) == "number" and U.BonusWorth and not U.StatBonus(s, b[1]) then v = v + (U.BonusWorth(s, b[1]) or 0) end
+  end
   return v
 end
 
@@ -185,12 +188,17 @@ local function SetPage(s)
   local rows, own = {}, Own(s)
   local have = {}
   for _, b in ipairs(List(s.b)) do
-    have[#have + 1] = { t = string.format("%d pieces: %s", b[1], b[2]), still = true, dim = own < b[1] or nil, ring = own >= b[1] and "good" or nil }
+    local judged
+    if U.BonusWorth and U.Verdict and type(b[1]) == "number" and not U.StatBonus(s, b[1]) then -- an effect: Sunstone's judgement for your build
+      local v, why = U.BonusWorth(s, b[1])
+      judged = (U.Verdict(v, why)) .. (why and (": " .. why) or "")
+    end
+    have[#have + 1] = { t = string.format("%d pieces: %s", b[1], b[2]), d = judged, still = true, dim = own < b[1] or nil, ring = own >= b[1] and "good" or nil }
   end
   local worth = BonusWorth(s)
   rows[#rows + 1] = { h = string.format("Bonuses (you have %d of %d pieces)", own, #s.i) }
   for _, r in ipairs(have) do rows[#rows + 1] = r end
-  if worth > 0.05 then rows[#rows + 1] = { t = string.format("All the stat bonuses together: worth %.1f to you", worth), dim = true, still = true } end
+  if worth > 0.05 then rows[#rows + 1] = { t = string.format("All its bonuses together: worth %.1f to you", worth), dim = true, still = true } end
   rows[#rows + 1] = { h = "Pieces" }
   for _, it in ipairs(s.i) do
     local n = E.Have(it[1])

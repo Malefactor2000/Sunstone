@@ -2,6 +2,13 @@
 -- objectives moved forward. That's how Forever's new quests, which no Classic database has, get onto the route and the map.
 -- Kept only on this computer (SunstoneDB.qrec). It reads the quest log, the quest window you have open and where you stand;
 -- nothing else. Information only.
+-- It also times the objectives while you work on them: each step forward (a kill that counts, a quest item looted) gets the
+-- playing time since the step before it on any quest, on the recorder's clock (fights, loot and the walks between them; a break
+-- or a long trip doesn't run it), so the planner can say how long a quest really takes, its drop luck included.
+-- Only questing counts: out in the world, on your own. An errand (a vendor, the bank, the auction house, mail, a trainer, a
+-- flight, crafting, fishing, a loading screen, a town or inn) starts the timer over; skinning a kill or a herb or vein on the way
+-- is taken off the step; more than STRAYS kills of creatures no quest in your log wants since the last step is grinding, not
+-- this quest; nothing is timed in a dungeon or a group (kills come faster there).
 
 local _, NS = ...
 local R = NS.Module("QuestRec")
@@ -9,6 +16,9 @@ NS.QuestRec = R
 
 local MAX_POINTS, APART = 12, 1.2   -- spots kept per objective; percent of a zone between two
 local MAX_QUESTS = 3000
+local STEP_MOST = 600 -- seconds of play: more since the last step forward on any quest is a trip or something else, not this step
+local STRAYS = 3      -- kills of creatures no quest in your log wants, since the last step: more is grinding
+local BY_MOST = 8     -- creatures remembered per objective as the ones that moved it forward
 
 local function Store()
   if not NS.db then return {} end
@@ -153,6 +163,93 @@ end
 -- Objectives: a place where the number went up
 ---------------------------------------------------------------------------
 local counts = {}   -- [quest] = { [objective] = number }
+local lastActive   -- the recorder's clock at the last step forward on any quest
+local aside, strays = 0, 0 -- since then: seconds gathering on the spot, kills no quest wanted
+local lastKill     -- { creature, when }
+
+-- an errand starts the timer over; gathering on the spot (secs) comes off the step
+function R.Break(why, secs)
+  if secs then aside = aside + secs return end
+  lastActive, aside, strays = nil, 0, 0
+end
+
+-- the creatures the quests in your log want killed (or drop what they want), and the ones that moved an objective forward for you
+local related
+local function Related()
+  if related then return related end
+  related = {}
+  local L, E = C_QuestLog, NS.Engine
+  if not (L and L.GetNumQuestLogEntries and L.GetInfo and E and E.Q) then return related end
+  local function Add(n) if type(n) == "number" then related[n] = true end end
+  for i = 1, L.GetNumQuestLogEntries() or 0 do
+    local info = L.GetInfo(i)
+    local id = type(info) == "table" and not info.isHeader and info.questID
+    if type(id) == "number" and id > 0 then
+      local ok, o = pcall(E.Q, "Quest", id, "objectives")
+      if ok and type(o) == "table" then
+        for _, e in pairs(type(o[1]) == "table" and o[1] or {}) do if type(e) == "table" then Add(e[1]) end end
+        for _, e in pairs(type(o[5]) == "table" and o[5] or {}) do
+          if type(e) == "table" then
+            Add(e[2])
+            for _, n in pairs(type(e[1]) == "table" and e[1] or {}) do Add(n) end
+          end
+        end
+        for _, e in pairs(type(o[3]) == "table" and o[3] or {}) do
+          local okD, drops = pcall(E.Q, "Item", type(e) == "table" and e[1] or 0, "npcDrops")
+          for _, n in pairs(okD and type(drops) == "table" and drops or {}) do Add(n) end
+        end
+      end
+      local r = Rec(id)
+      for _, e in pairs(r and type(r.o) == "table" and r.o or {}) do
+        for _, n in ipairs(type(e) == "table" and type(e.by) == "table" and e.by or {}) do Add(n) end
+      end
+    end
+  end
+  return related
+end
+function R.Killed(npc)
+  lastKill = { npc, GetTime() }
+  if not Related()[npc] then strays = strays + 1 end
+end
+
+-- out in the world on your own: the only questing that's timed
+local function Questing()
+  if IsInInstance then
+    local ok, inside = pcall(IsInInstance)
+    if ok and inside then return false end
+  end
+  if IsInGroup and IsInGroup() then return false end
+  if IsResting and IsResting() then return false end
+  return true
+end
+
+-- steps forward: { { id, objective, steps, o }, ... } -> each objective's e.s (seconds), e.sn (steps timed), e.need (how many it wants)
+local function Timed(prog)
+  local Rc = NS.Recorder
+  local now = Rc and Rc.Active and Rc.Active()
+  if type(now) ~= "number" or (NS.db and NS.db.recOff) then return end
+  local d = lastActive and now - lastActive
+  if d then d = math.max(0, d - aside) end
+  if strays > STRAYS or not Questing() then d = nil end
+  lastActive, aside, strays = Questing() and now or nil, 0, 0
+  local killed = lastKill and GetTime() - lastKill[2] < 8 and lastKill[1]
+  for _, st in ipairs(prog) do
+    local r = Rec(st[1], true)
+    local e = type(r.o) == "table" and r.o[st[2]]
+    if type(e) == "table" then
+      if tonumber(st[4].numRequired) then e.need = tonumber(st[4].numRequired) end
+      if d and d <= STEP_MOST then e.s, e.sn = (e.s or 0) + d, (e.sn or 0) + st[3] end
+      r.wl = UnitLevel("player")
+      if killed and (st[4].type == "monster" or st[4].type == "item") then -- the creature that moved it forward
+        e.by = type(e.by) == "table" and e.by or {}
+        local known = false
+        for _, n in ipairs(e.by) do if n == killed then known = true end end
+        if not known and #e.by < BY_MOST then e.by[#e.by + 1] = killed; if related then related[killed] = true end end
+      end
+    end
+  end
+end
+
 local function AddSpot(r, i, o)
   local p = Here()
   if not p then return end
@@ -171,6 +268,7 @@ end
 function R.Look()
   local L = C_QuestLog
   if not (L and L.GetNumQuestLogEntries and L.GetInfo and L.GetQuestObjectives) then return end
+  local prog
   for i = 1, L.GetNumQuestLogEntries() or 0 do
     local info = L.GetInfo(i)
     local id = type(info) == "table" and not info.isHeader and info.questID
@@ -182,12 +280,19 @@ function R.Look()
         local n = type(o.numFulfilled) == "number" and o.numFulfilled or (o.finished and 1 or 0)
         if o.finished and n == 0 then n = 1 end
         now[k] = n
-        if was and was[k] and n > was[k] then AddSpot(Rec(id, true), k, o) end
+        if was and was[k] and n > was[k] then
+          local r = Rec(id, true)
+          AddSpot(r, k, o)
+          r.on = #obj
+          prog = prog or {}
+          prog[#prog + 1] = { id, k, n - was[k], o }
+        end
       end
       if not was then FromLog(id) end
       counts[id] = now
     end
   end
+  if prog then Timed(prog) end
 end
 
 ---------------------------------------------------------------------------
@@ -255,6 +360,27 @@ function R.Spots(id, i)
   return type(e) == "table" and e.p or nil
 end
 
+-- Timed work (see Timed): seconds one step of an objective took while working on it, the steps timed, how many it wants
+function R.StepSecs(id, i)
+  local r = Rec(id)
+  local e = r and type(r.o) == "table" and r.o[i]
+  if type(e) ~= "table" or not tonumber(e.sn) or e.sn < 1 or not tonumber(e.s) then return nil end
+  return e.s / e.sn, e.sn, tonumber(e.need)
+end
+-- the whole quest: seconds its objectives took, at the pace they were timed, and the steps timed; nil until every one of them is
+function R.WorkSecs(id)
+  local r = Rec(id)
+  if not r or type(r.o) ~= "table" or not tonumber(r.on) then return nil end
+  local secs, n, k = 0, 0, 0
+  for _, e in pairs(r.o) do
+    if type(e) == "table" and tonumber(e.sn) and e.sn >= 1 and tonumber(e.s) and tonumber(e.need) then
+      secs, n, k = secs + e.s / e.sn * e.need, n + e.sn, k + 1
+    end
+  end
+  if k < r.on then return nil end
+  return secs, n, r.wl
+end
+
 function R.Count()
   local n = 0
   for _ in pairs(Store()) do n = n + 1 end
@@ -310,4 +436,6 @@ function R:Init()
     end
   end)
   NS.On("QUEST_LOG_UPDATE", function() NS.Debounce("quest record", 0.4, R.Look) end)
+  for _, ev in ipairs({ "QUEST_ACCEPTED", "QUEST_REMOVED", "QUEST_TURNED_IN" }) do NS.On(ev, function() related = nil end) end
+  NS.On("GROUP_ROSTER_UPDATE", function() R.Break("group") end)
 end

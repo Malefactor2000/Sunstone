@@ -60,6 +60,13 @@ local function Load()
       D.npcs[#D.npcs + 1] = { code = Str(n[1], 30), name = Str(n[2], 40) or "?", m = n[3], x = n[4], y = n[5], side = Str(n[6], 3) or "" }
     end
   end
+  -- pet trainers live in the pet data (PetData.lua: { npc, name, side, map, x, y }), so "pet trainer" finds them too
+  local pets = type(_G.SunstonePets) == "table" and _G.SunstonePets.trainers
+  for _, t in ipairs(Rows(pets)) do
+    if type(t) == "table" and Str(t[2], 40) and Num(t[4]) and Num(t[5]) and Num(t[6]) then
+      D.npcs[#D.npcs + 1] = { code = "trainer:pet", npc = Num(t[1]) and t[1] or nil, name = Str(t[2], 40), m = t[4], x = t[5], y = t[6], side = Str(t[3], 3) or "" }
+    end
+  end
   if MergeLearned then MergeLearned(D) end
   return D
 end
@@ -189,10 +196,12 @@ local SERVICES = {
   reagents = "reagents", reagent = "reagents", ["trade supplies"] = "trade", thread = "trade", ["general goods"] = "general",
   food = "general", water = "general", ["weapon master"] = "weapon", ["weapon trainer"] = "weapon", riding = "riding",
   ["riding trainer"] = "riding", ["spirit healer"] = "spirit",
+  ["pet trainer"] = "trainer:pet", ["pet trainers"] = "trainer:pet", ["pet skills"] = "trainer:pet",
 }
 local SERVICE_NAMES = { bank = "banker", auction = "auctioneer", inn = "innkeeper", flight = "flight master", stable = "stable master",
                         mailbox = "mailbox", repair = "repair vendor", reagents = "reagent vendor", trade = "trade supplies vendor",
-                        general = "general goods vendor", weapon = "weapon master", riding = "riding trainer", spirit = "spirit healer" }
+                        general = "general goods vendor", weapon = "weapon master", riding = "riding trainer", spirit = "spirit healer",
+                        ["trainer:pet"] = "pet trainer" }
 
 local PROFESSION = { tailor = "tailoring", alchemist = "alchemy", leatherworker = "leatherworking", blacksmith = "blacksmithing",
                      enchanter = "enchanting", engineer = "engineering", miner = "mining", herbalist = "herbalism", herb = "herbalism",

@@ -713,6 +713,10 @@ R.FocusID = FocusID
 -- Quests are only on the route once switched On (Quests tab; All on switches every one on). The focus quest and
 -- the quests of a goal plan from the helper (Add set to route) always count.
 -- Switched Off by you (not just never switched on): then even its hand-in stays off the route.
+local function EventFocus() -- an event picked on the Events tab: only its quests are on the route (Events.lua)
+  return NS.Events and NS.Events.Focusing and NS.Events.Focusing() or nil
+end
+R.EventFocus = EventFocus
 local function SwitchedOff(qid)
   local off = NS.cdb.route and NS.cdb.route.off
   return type(off) == "table" and off[qid] == true
@@ -742,6 +746,8 @@ end
 R.Finished = Finished
 -- On the route: what you switched On, and every finished quest (its XP and the bag space it holds shouldn't wait)
 local function OnRoute(q)
+  local ev = EventFocus()
+  if ev then return ev.has[q.id] == true and not q.failed end
   return Included(q.id) or (Finished(q) and not SwitchedOff(q.id))
     or (NS.XPRun ~= nil and NS.XPRun.InRun(q.id) and not SwitchedOff(q.id) and not q.failed)
 end
@@ -868,10 +874,9 @@ local function QuestXP(q)
   end
   local E = NS.Engine
   if q.notYet then xp = 0 end -- (the game only knows it for quests in the log)
-  if xp <= 0 and E and E.QuestXPTable then
-    local ok, t = pcall(E.QuestXPTable)
-    local e = ok and type(t) == "table" and t[q.id]
-    if type(e) == "table" and tonumber(e[2]) then xp = E.AdjustedXP(tonumber(e[1]) or 0, tonumber(e[2]), UnitLevel("player")) end
+  if xp <= 0 and E and E.QuestXP then -- (what it paid one of your characters, else the quest tables)
+    local ok, base, lvl = pcall(E.QuestXP, q.id)
+    if ok and base then xp = E.AdjustedXP(lvl or 0, base, UnitLevel("player")) end
   end
   return xp
 end
@@ -917,7 +922,18 @@ end
 
 -- seconds an objective takes: its kills at your pace (rarer drops take more), things to pick up, a place to visit
 local CHANCE, PICK, VISIT, MAXWORK = 0.4, 25, 40, 1500
-local function Work(o, e)
+-- ...and how long it really took one of your characters (QuestRec.lua times kills and drops while you work on them): the more
+-- steps timed, the more that counts against the estimate (TIMED steps count as much as the estimate)
+local TIMED = 4
+local function Timed(secs, n, qid, idx, kind)
+  if not (qid and idx and NS.QuestRec and NS.QuestRec.StepSecs) or (kind ~= "monster" and kind ~= "item") then return secs end
+  local ok, per, timed = pcall(NS.QuestRec.StepSecs, qid, idx)
+  if not ok or not per or per <= 0 then return secs end
+  local w = timed / (timed + TIMED)
+  return math.min(MAXWORK, w * per * n + (1 - w) * secs)
+end
+R.TIMED = TIMED
+local function Work(o, e, qid, idx)
   local have, need = (o.text or ""):match("(%d+)%s*/%s*(%d+)")
   have, need = tonumber(o.numFulfilled) or tonumber(have) or 0, tonumber(o.numRequired) or tonumber(need) or 1
   local n = math.max(1, need - have)
@@ -941,7 +957,7 @@ local function Work(o, e)
     local ok, t = pcall(Fm.KillTime, npc)
     if ok and type(t) == "number" then kill = t end
   end
-  local secs = math.min(MAXWORK, n / chance * kill)
+  local secs = Timed(math.min(MAXWORK, n / chance * kill), n, qid, idx, o.type)
   return secs, secs / kill
 end
 
@@ -1113,6 +1129,20 @@ function R.QuestNodes(qid, here, nodes, elsewhere, unknown, free)
   local te = QDB.Get(qid, "triggerEnd")
   if type(te) == "table" and type(te[2]) == "table" then Do("event", SpawnPoints(te[2]), type(te[1]) == "string" and te[1] ~= "" and te[1] or "Go there", { type = "event" }, nil) end
   if not whole then return false end
+  -- timed by one of your characters: the whole quest's work, against the estimate (its objectives can't be matched one by one here)
+  local okT, rec, timed = pcall(NS.QuestRec and NS.QuestRec.WorkSecs or error, qid)
+  if okT and rec and rec > 0 then
+    local est = 0
+    for k = first + 1, #nodes do est = est + (nodes[k].work or 0) end
+    if est > 0 then
+      local w = timed / (timed + TIMED)
+      local f = (w * rec + (1 - w) * est) / est
+      for k = first + 1, #nodes do
+        nodes[k].work = math.min(MAXWORK, nodes[k].work * f)
+        if nodes[k].kills then nodes[k].kills = nodes[k].kills * f end
+      end
+    end
+  end
   local fin, pts = QDB.Get(qid, "finishedBy"), {}
   if type(fin) == "table" then
     for _, id in ipairs(fin[1] or {}) do Append(pts, EntityPoints("npc", id)) end
@@ -1138,7 +1168,7 @@ end
 -- Just one quest of your log switched On (and no XP run or goal plan): the route follows only that one, as if you'd
 -- picked it with Go, so finished quests (which join on their own) don't pull it elsewhere. Switch them On to hand them in too.
 function R.SoleOn()
-  if FocusID() or (NS.XPRun and NS.XPRun.On and NS.XPRun.On()) then return nil end
+  if FocusID() or EventFocus() or (NS.XPRun and NS.XPRun.On and NS.XPRun.On()) then return nil end
   local goal = NS.cdb.goal
   if type(goal) == "table" and type(goal.quests) == "table" and #goal.quests > 0 then return nil end
   local inc = NS.cdb.route and NS.cdb.route.include
@@ -1156,7 +1186,8 @@ end
 function R.BuildNodes(here)
   local nodes, elsewhere, unknown = {}, {}, {}
   local free = CheckBags()
-  local focus = FocusID() or R.SoleOn()
+  local ev = EventFocus()
+  local focus = FocusID() or (not ev and R.SoleOn()) or nil
   local focusInLog = false
   for _, q in ipairs(QuestLog()) do
     if q.id == focus then focusInLog = true end
@@ -1189,7 +1220,7 @@ function R.BuildNodes(here)
             if R.skipped[key] then
               blocked = true
             elseif #cands > 0 then
-              local work, kills = Work(o, matched[idx])
+              local work, kills = Work(o, matched[idx], q.id, idx)
               nodes[#nodes + 1] = { kind = "obj", quest = q, label = label, cands = cands, key = key, deps = {},
                                     work = work, kills = kills, ql = (tonumber(q.level) or 0) > 0 and q.level or nil }
               objNodes[#objNodes + 1] = #nodes
@@ -1228,6 +1259,15 @@ function R.BuildNodes(here)
     if not focusInLog and not (C_QuestLog.IsQuestFlaggedCompleted and C_QuestLog.IsQuestFlaggedCompleted(focus)) then
       local nd = PickupNode(focus, here, elsewhere, unknown)
       if nd then nodes[#nodes + 1] = nd end
+    end
+    local tn = TravelNode(nodes, elsewhere)
+    if tn then nodes[#nodes + 1] = tn end
+    return nodes, elsewhere, unknown
+  end
+  if ev then -- an event's quests only: the ones in your log (above), and the ones you can pick up now, whole
+    for _, qid in ipairs(ev.more) do
+      if #nodes > R.MOST then break end
+      if not R.skipped[qid .. ":pickup"] then R.QuestNodes(qid, here, nodes, elsewhere, unknown, free) end
     end
     local tn = TravelNode(nodes, elsewhere)
     if tn then nodes[#nodes + 1] = tn end
@@ -1463,7 +1503,8 @@ local function Signature()
   table.sort(sk)
   local goal = NS.cdb.goal and NS.cdb.goal.quests or {}
   return table.concat(parts, ",") .. "|" .. tostring(inst) .. "|" .. table.concat(sk, ",") .. "|" .. table.concat(goal, ",")
-    .. (IsGhost() and "|ghost" or "") .. "|focus" .. tostring(FocusID()) .. "|" .. R.Optimize() .. "|" .. BagLevel() .. "|" .. (NS.XPRun and NS.XPRun.Key() or "")
+    .. (IsGhost() and "|ghost" or "") .. "|focus" .. tostring(FocusID())
+    .. "|event" .. (function() local ev = EventFocus() return ev and (ev.key .. ":" .. table.concat(ev.more, ",")) or "" end)() .. "|" .. R.Optimize() .. "|" .. BagLevel() .. "|" .. (NS.XPRun and NS.XPRun.Key() or "")
 end
 
 -- The same plan, thought through: travel times prepared, then the order, then the walk between its stops measured

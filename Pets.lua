@@ -84,13 +84,18 @@ local function TrainingPage()
                       d = "Growl, Great Stamina, Natural Armor and the resistances. Buying one teaches it to you, not to your pet: teach it with Beast Training (below)." }
   rows[#rows + 1] = { t = "From a wild beast", tex = Icon("Ability_Hunter_BeastTaming"), still = true,
                       d = "Bite, Claw, Dash and the rest: tame a beast that has the skill (each skill's page here lists them). Put your own pet in a stable first: "
-                        .. "you can only have one out, and abandoning a pet is for good. Fight with the new beast, with the skill on autocast (right-click it on the "
-                        .. "pet bar), until chat says \"You have learned a new spell\". It can take a few fights. You keep the skill after the beast is gone. "
-                        .. "That's Classic's way, and not proven on Forever yet: a player's Vuldren Alpha, tamed for its Bite rank 2, came with no skills at all "
-                        .. "(Bite 2 never showed in Beast Training). To check, open Beast Training: every skill you know is listed there." }
+                        .. "you can only have one out, and abandoning a pet is for good. Then fight with the new beast, with the skill on autocast (right-click "
+                        .. "it on the pet bar), until it has used the skill: that teaches it to you (Classic: until chat says \"You have learned a new "
+                        .. "spell\"; on Forever one fight was enough for a player, 14 December 2026). You keep it after the beast is gone, so you can tame "
+                        .. "one just for its skill and let it go. To check you got it, take your own "
+                        .. "pet back out and open Beast Training: the beast that taught you won't show the skill, because it knows it already. One "
+                        .. "player's Vuldren Alpha came without its Bite rank 2." }
   rows[#rows + 1] = { t = "Teaching it: Beast Training", tex = Icon("Ability_Hunter_BeastTraining"), still = true,
-                      d = "With the pet you want to teach out, open your spellbook, click Beast Training, pick the skill and click Train. Each rank needs your pet at a "
-                        .. "certain level (Bite rank 2: pet level 8), and its family must be able to have it." }
+                      d = "With the pet you want to teach out, open your spellbook, click Beast Training, pick the skill and click Train. The list is only what "
+                        .. "the pet that's out can still learn: a skill it already knows doesn't show (a player's find, 14 December 2026). Each rank needs "
+                        .. "your pet at a certain level (Bite rank 2: pet level 8), and its family must be able to have it. A new skill can take "
+                        .. "another's place on the pet bar: the other is still known, in your spellbook's Pet tab (P), so drag it back on (a "
+                        .. "player's find: Cower took Growl's spot, 14 December 2026)." }
   rows[#rows + 1] = { t = "Training points", still = true,
                       d = "Your pet's level times (its loyalty level - 1). A newly tamed pet has none (loyalty 1: a player's new level-10 pet had 0): keep it "
                         .. "fed and fighting with you and its loyalty grows. Beast Training shows how many it has, at the bottom." }
@@ -203,7 +208,7 @@ function SkillPage(a)
   end
   if a.src ~= "trainer" then
     rows[#rows + 1] = { t = "How learning works", page = TrainingPage,
-                        d = "Tame a beast that has the skill and fight alongside it until the game says you learned it. Then you can teach that rank to any pet whose family "
+                        d = "Tame a beast that has the skill and fight with it until it uses the skill (on Forever, once was enough; check Beast Training with your own pet out). Then you can teach that rank to any pet whose family "
                           .. "can have it (Beast Training), for training points." }
   else
     rows[#rows + 1] = { t = "How learning works", page = TrainingPage, d = BEAST_TRAINING }
@@ -384,7 +389,9 @@ local function SpecialPage()
     rows[#rows + 1] = { t = "Faster Attack and Slower Attack", tex = I .. "Ability_Hunter_RunningShot", still = true,
                         d = "A tamed beast can come with a trait that sets how fast it attacks (the game's own numbers): Faster Attack I to VII attack "
                           .. "17, 25, 33, 43, 54, 67 or 100% faster, every 1.7, 1.6, 1.5, 1.4, 1.3, 1.2 or 1.0 seconds instead of 2.0; Slower Attack I to "
-                          .. "III every 2.4, 2.5 or 2.7 seconds. Look for it on your pet once tamed; Sunstone notes the one yours has."
+                          .. "III every 2.4, 2.5 or 2.7 seconds. Faster isn't more damage, because a faster pet hits softer: at level 22 a player's Slydris "
+                          .. "(1.5 seconds) hit for 35-46 and their Gray Fox (2.0 seconds) for 46-61, about 27 a second each. What speed does do is "
+                          .. "interrupt casters more often. Look for it on your pet once tamed; Sunstone notes the one yours has."
                           .. (#seen > 0 and ("\nSeen so far: " .. table.concat(seen, ", ") .. ".") or "") }
   end
   local rw = {}

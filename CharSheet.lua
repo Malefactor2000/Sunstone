@@ -1008,8 +1008,44 @@ local function MakePick(row)
   p.hint = Lk.Text(p, "GameFontHighlightSmall", C.dim)
   p.hint:SetPoint("LEFT", p.head, "RIGHT", 10, 0)
   p.none = Lk.Text(p, "GameFontHighlightSmall", C.dim)
-  p.none:SetPoint("TOPLEFT", 12, -34)
+  p.lines = {}
   return p
+end
+-- The set the worn piece belongs to: each bonus, whether you have it, and (for an effect with no number) whether you keep it
+local function SetLines(slot)
+  local st, n, total
+  if U.WornSet then st, n, total = U.WornSet(slot) end
+  if not st then return {} end
+  local out = { { t = string.format("%s: you wear %d of its %d pieces.", st.n or "A set", n, total), c = C.accent } }
+  local keepLost
+  for _, b in ipairs(List(st.b)) do
+    local need, text = b[1], tostring(b[2] or "")
+    if type(need) == "number" then
+      local have = n >= need
+      if U.StatBonus(st, need) then
+        out[#out + 1] = { t = string.format("%d pieces: %s  (counted in the numbers)", need, text), c = have and C.good or C.dim }
+      else
+        local kept = U.Kept(st, need)
+        if kept and have and n - 1 < need then keepLost = need end
+        local v, why, _, spec = 0, nil, nil, nil
+        if U.BonusWorth then v, why, _, spec = U.BonusWorth(st, need) end
+        local verdict, counts = "Not counted", false
+        if U.Verdict then verdict, counts = U.Verdict(v, why) end
+        local judged = string.format("Sunstone's judgement for %s: %s%s.", spec or "your build", verdict:lower(), why and (": " .. why) or "")
+        out[#out + 1] = { t = string.format("%s %d pieces: %s", kept and "Kept:" or (verdict .. ":"), need, text)
+                            .. (why and string.format("\n|cff%s   (%s)|r", HEX.dim, why) or ""),
+                          c = kept and C.good or ((counts and have) and C.good or C.dim),
+                          click = function() U.SetKeep(st, need, not kept); Redo() end,
+                          tip = kept and ("Click: stop keeping it, and count it at what it's worth to you instead.\n" .. judged) or
+                            ("Click: keep it, whatever it's worth: nothing that takes you below it is offered.\n" .. judged) }
+      end
+    end
+  end
+  if keepLost then
+    out[#out + 1] = { t = string.format("Taking this off would lose the %d-piece bonus you keep, so only what's in your bags shows. Wear another piece of the set "
+      .. "and this one can go.", keepLost), c = C.warn }
+  end
+  return out
 end
 local function UpdatePick(p, width)
   local slot = CS.slot
@@ -1017,6 +1053,41 @@ local function UpdatePick(p, width)
   local list = CS.Candidates(slot)
   p.head:SetText(label)
   p.hint:SetText("Hover: what it would change. Click: try it on. Gold edge: tried on; a bag: you have it.")
+  local y = -32
+  local lines = SetLines(slot)
+  for k, l in ipairs(lines) do
+    local b = p.lines[k]
+    if not b then
+      b = CreateFrame("Button", nil, p)
+      b.text = Lk.Text(b, "GameFontHighlightSmall", C.dim)
+      b.text:SetPoint("TOPLEFT")
+      b.text:SetPoint("RIGHT")
+      b.text:SetWordWrap(true)
+      b:SetScript("OnClick", function(self) if self.click then self.click() end end)
+      b:SetScript("OnEnter", function(self)
+        if not self.tip then return end
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        Lk.TipLine(self.tip, C.dim)
+        GameTooltip:Show()
+      end)
+      b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+      p.lines[k] = b
+    end
+    b.click, b.tip = l.click, l.tip
+    b:ClearAllPoints()
+    b:SetPoint("TOPLEFT", 12, y)
+    b:SetWidth(width - 24)
+    b.text:SetText(l.t)
+    b.text:SetTextColor(unpack(l.c or C.dim))
+    local h = math.max(14, b.text:GetStringHeight())
+    b:SetHeight(h)
+    b:Show()
+    y = y - h - 4
+  end
+  for k = #lines + 1, #p.lines do p.lines[k]:Hide() end
+  if #lines > 0 then y = y - 6 end
+  p.none:ClearAllPoints()
+  p.none:SetPoint("TOPLEFT", 12, y - 2)
   local sz, gap = 38, 6
   local cols = math.floor((width - 24 + gap) / (sz + gap))
   for k, d in ipairs(list) do
@@ -1059,13 +1130,13 @@ local function UpdatePick(p, width)
     b.mark:SetShown(d.bag == true)
     b.num:SetText(d.worn and "on" or d.e and ("+" .. Short(d.e.gain)) or "")
     b:ClearAllPoints()
-    b:SetPoint("TOPLEFT", 12 + ((k - 1) % cols) * (sz + gap), -32 - math.floor((k - 1) / cols) * (sz + gap))
+    b:SetPoint("TOPLEFT", 12 + ((k - 1) % cols) * (sz + gap), y - math.floor((k - 1) / cols) * (sz + gap))
     b:Show()
   end
   for k = #list + 1, #p.icons do p.icons[k]:Hide() end
   p.none:SetShown(#list == 0)
   p.none:SetText("Nothing for this slot in your bags, and no upgrade known yet.")
-  return 40 + math.max(1, math.ceil(#list / cols)) * (sz + gap)
+  return 8 - y + math.max(1, math.ceil(#list / cols)) * (sz + gap)
 end
 
 ---------------------------------------------------------------------------
@@ -1355,7 +1426,8 @@ function CS.Page()
   rows[#rows + 1] = { t = "Where the numbers come from", still = true, dim = true,
     d = "Your stats, cast times and costs: the game, right now, with your talents and buffs. Spells, how much of your spell power each gets, and what talents do to them: the Forever client's own files. "
       .. "What an ordinary enemy of a level has, and how hit, armor, Intellect and Spirit work: Classic's rules, fitted to what the game says about you where it says something. "
-      .. "Set bonuses, enchants on new gear and effects that only go off now and then aren't counted." }
+      .. "Trying gear on leaves out set bonuses, enchants on new gear and effects that only go off now and then; the upgrade scores (the + by a piece) "
+      .. "count set bonuses, an effect at what Sunstone judges it's worth to your build." }
   return { title = "Your character", icon = I .. "INV_Chest_Chain_05", rows = rows, sub = "Hover anything for its real numbers. Click a slot to try other gear." }
 end
 function CS.Row()
@@ -1368,6 +1440,74 @@ function CS.Open()
   W.Open("upgrades")
   for _, r in ipairs(W.current or {}) do if r.key == "charsheet" then W.Select(r) end end
 end
+function CS.OpenSlot(slot) -- Your character, with that slot's gear shown
+  CS.slot = slot
+  CS.Open()
+  Redo()
+end
+
+---------------------------------------------------------------------------
+-- The game's own character sheet (C): pointing at a slot adds the best upgrade Sunstone knows for it, and Alt+click opens the slot here
+-- (a plain click picks the item up, so that stays the game's). Information only: it never equips anything.
+---------------------------------------------------------------------------
+local PAPER = { "Head", "Neck", "Shoulder", "Back", "Chest", "Wrist", "Hands", "Waist", "Legs", "Feet", "Finger0", "Finger1", "Trinket0", "Trinket1",
+                "MainHand", "SecondaryHand", "Ranged" }
+function CS.SheetOn() return not (NS.db and NS.db.sheetTips == false) end
+function CS.SheetLines(slot) -- the lines added to the game's tooltip for a slot
+  local out = {}
+  local e = BestNow(slot)
+  if e then
+    out[#out + 1] = string.format("|cff%sSunstone: the best you can get now is %s (+%s)|r", HEX.good, e.name or "?", Short(e.gain))
+    if e.src and e.src.label then out[#out + 1] = string.format("|cff%s  %s|r", HEX.dim, e.src.label) end
+  else
+    out[#out + 1] = string.format("|cff%sSunstone: nothing better known for this slot at your level yet|r", HEX.dim)
+  end
+  local st, n, total
+  if U.WornSet then st, n, total = U.WornSet(slot) end
+  if st then
+    local kept, worth
+    for _, b in ipairs(List(st.b)) do
+      if type(b[1]) == "number" and n >= b[1] and n - 1 < b[1] then
+        if U.Kept(st, b[1]) then kept = b[1]
+        elseif not U.StatBonus(st, b[1]) and U.BonusWorth then
+          local v = U.BonusWorth(st, b[1])
+          if v >= 0.05 then worth = { b[1], v } end
+        end
+      end
+    end
+    out[#out + 1] = string.format("|cff%s  %s: %d of %d worn%s|r", kept and HEX.warn or HEX.dim, st.n or "Set", n, total,
+      kept and string.format("; you keep its %d-piece bonus, so this one stays for now", kept)
+      or worth and string.format("; its %d-piece bonus is worth about +%.1f to you (counted in that)", worth[1], worth[2]) or "")
+  end
+  out[#out + 1] = string.format("|cff%sAlt+click: other gear for this slot (Sunstone)|r", HEX.dim)
+  return out
+end
+local hooked = {}
+local function SheetTip(btn)
+  if not CS.SheetOn() then return end
+  local slot = btn and btn.GetID and btn:GetID()
+  if type(slot) ~= "number" or slot < 1 or slot > 19 then return end
+  local ok, mine = pcall(GameTooltip.IsOwned, GameTooltip, btn)
+  if ok and not mine then return end
+  for _, l in ipairs(CS.SheetLines(slot)) do GameTooltip:AddLine(l, 1, 1, 1, true) end
+  GameTooltip:Show()
+end
+function CS.HookSheet()
+  for _, n in ipairs(PAPER) do
+    local b = _G["Character" .. n .. "Slot"]
+    if b and b.HookScript and not hooked[b] then
+      hooked[b] = true
+      b:HookScript("OnEnter", function(self) NS.Safe("character sheet tip", SheetTip, self) end)
+      b:HookScript("OnClick", function(self, button)
+        if button == "LeftButton" and IsAltKeyDown() and CS.SheetOn() then NS.Safe("character sheet slot", CS.OpenSlot, self:GetID()) end
+      end)
+    end
+  end
+end
+NS.Setting("Tooltips", "On the game's character sheet", "Pointing at a slot on the character sheet (C) adds the best upgrade Sunstone knows for it at your "
+  .. "level; Alt+click the slot opens Your character on it, with the other gear for that slot and its set's bonuses.",
+  function() return CS.SheetOn() end, function(v) NS.db.sheetTips = v and true or false end)
+
 function CS.Rows()
   local rows = { CS.Row(), CS.RoleRow() }
   for _, r in ipairs(NS.Gear.SlotRows()) do rows[#rows + 1] = r end
@@ -1411,6 +1551,8 @@ function CS.Watch()
 end
 
 function CS:Init()
+  NS.Safe("character sheet", CS.HookSheet)
+  NS.On("ADDON_LOADED", function() NS.Safe("character sheet", CS.HookSheet) end)
   NS.On("UNIT_HEALTH", function(unit) if unit == "player" then NS.Safe("regeneration", CS.Watch) end end)
   local function Fresh()
     live = nil

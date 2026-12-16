@@ -20,7 +20,10 @@ local HOLIDAYS = {
   { key = "dmf", n = "Darkmoon Faire", match = "Darkmoon", sort = -364 },
   { key = "veil", n = "Feast of Winter Veil", match = "Winter Veil",
     quests = { 6961, 6962, 6963, 6964, 6983, 6984, 7021, 7022, 7023, 7024, 7025, 7042, 7043, 7045, 7061, 7062, 7063, 8744, 8746, 8762,
-               8763, 8767, 8768, 8769, 8788, 8799, 8803, 8827, 8828, 8860, 8861 } },
+               8763, 8767, 8768, 8769, 8788, 8799, 8803, 8827, 8828, 8860, 8861 },
+    -- the days some of them start (the presents under the trees, and New Year's Eve): { month, day }
+    from = { [8744] = { 12, 25 }, [8767] = { 12, 25 }, [8768] = { 12, 25 }, [8769] = { 12, 25 }, [8788] = { 12, 25 }, [8803] = { 12, 25 },
+             [8827] = { 12, 25 }, [8828] = { 12, 25 }, [8860] = { 12, 31 }, [8861] = { 12, 31 } } },
   { key = "lunar", n = "Lunar Festival", match = "Lunar", sort = -366 },
   { key = "love", n = "Love is in the Air", match = "Love is in the Air",
     quests = { 8897, 8898, 8899, 8900, 8901, 8902, 8903, 8904, 8979, 8980, 8981, 8982, 8983, 8984, 8993, 9024, 9025, 9026, 9027, 9028, 9029 } },
@@ -219,6 +222,90 @@ local function QuestPage(q) return function() return NS.QuestFind.Page(q) end en
 local function Plural(n, word) return n == 1 and ("1 " .. word) or (n .. " " .. word .. "s") end
 
 ---------------------------------------------------------------------------
+-- Focus on an event: the route takes only its quests (the ones in your log, and the ones you can pick up now, whole) and
+-- leaves your other quests off it until you go back to all of them or the event ends. Nothing leaves your quest log.
+---------------------------------------------------------------------------
+local function Begun(def, q, now) -- has this quest's day come? (Winter Veil's presents: from Dec 25)
+  local w = def.from and def.from[q]
+  if not w or now.month ~= w[1] then return true end
+  return now.day >= w[2]
+end
+
+local focusCache
+-- -> { key, name, has = { [quest] = true }, more = { quests to pick up now }, inLog = how many of its quests you have } or nil
+function EV.Focusing()
+  local cdb = NS.cdb and NS.cdb.route
+  local f = type(cdb) == "table" and cdb.event
+  if type(f) ~= "table" or not BY_KEY[f.key] then return nil end
+  local now = Now()
+  if f.e and DayNum(now.year, now.month, now.day) > f.e then -- it's over: back to all your quests
+    cdb.event, focusCache = nil, nil
+    return nil
+  end
+  if focusCache and focusCache.f == f and GetTime() - focusCache.at < 1 then return focusCache.v end
+  local def, has, log, inLog = BY_KEY[f.key], {}, {}, 0
+  local list = Index()[f.key] or {}
+  for _, q in ipairs(list) do has[q] = true end
+  for _, q in ipairs(NS.Route and NS.Route.Quests and NS.Route.Quests() or {}) do
+    log[q.id] = true
+    if has[q.id] then inLog = inLog + 1 end
+  end
+  -- to pick up: yours to take (side, class, level, its day), nothing before it left to do, and one of each name
+  -- (Great-father Winter is Here! starts in three cities: the nearest one)
+  local L, taken, best = Level(), {}, {}
+  for _, q in ipairs(list) do
+    if log[q] or E.Done(q) then taken[E.QuestName(q) or q] = true end
+  end
+  for _, q in ipairs(list) do
+    local name = E.QuestName(q) or q
+    -- (anyTime: the game's calendar says the event is on, whatever Questie's own dates say)
+    if not log[q] and not taken[name] and E.QuestOK(q, true) and not E.Past(q) and Begun(def, q, now) and L >= (Info(q).lvl or 1) then
+      local chain = E.Chain(q, nil, nil, true)
+      if chain and #chain == 0 then
+        local p = E.QuestStart(q)
+        local mins = p and E.Minutes(p) or math.huge
+        if not best[name] or mins < best[name].mins then best[name] = { q = q, mins = mins } end
+      end
+    end
+  end
+  local more = {}
+  for _, b in pairs(best) do more[#more + 1] = b.q end
+  table.sort(more)
+  local v = { key = f.key, name = f.name or def.n, has = has, more = more, inLog = inLog }
+  focusCache = { f = f, at = GetTime(), v = v }
+  return v
+end
+
+function EV.Focus(x) -- x: a holiday from EV.List (route only its quests), or nil (back to all your quests)
+  local cdb = NS.cdb.route
+  cdb.event = (x and x.def) and { key = x.def.key, name = x.name, e = x.e } or nil
+  focusCache = nil
+  local R = NS.Route
+  if R then
+    if x then cdb.focus = nil end -- (one quest picked with Only this gives way to the event)
+    R.sig = nil
+    if x and not cdb.enabled then R.Enable(true) elseif cdb.enabled then R.Compute(true) end
+    if R.UpdatePanel then R.UpdatePanel() end
+  end
+  if NS.Window and NS.Window.Refresh then NS.Window.Refresh() end
+end
+
+local function FocusRow(x) -- the switch at the top of an event's page
+  if not (x.on and x.def and x.def.key ~= "dmf") then return nil end
+  local f = EV.Focusing()
+  if f and f.key == x.def.key then
+    return { t = "The route: only this event's quests", hot = true, ring = "good", key = "evfocus",
+             d = string.format("%d in your log and %d to pick up now. Your other quests stay in your log, off the route, until you press "
+               .. "All quests or the event ends.", f.inLog, #f.more),
+             actLabel = "All quests", act = function() EV.Focus(nil) end }
+  end
+  return { t = "Focus on this event", key = "evfocus", tex = x.tex or NOTE,
+           d = "The route picks up, does and hands in only this event's quests you can do now, while it's on. Your other quests "
+             .. "stay in your log, off the route, until you press All quests (here or on XP & Route) or the event ends.",
+           actLabel = "Focus", act = function() EV.Focus(x) end }
+end
+
+---------------------------------------------------------------------------
 -- The Darkmoon Faire's page
 ---------------------------------------------------------------------------
 local TRADE = { -- who takes what for tickets, in this order
@@ -327,10 +414,118 @@ local function StartText(i, p)
   if i.item then return "starts from an item: " .. E.ItemName(i.item) end
 end
 
+---------------------------------------------------------------------------
+-- The Feast of Winter Veil: what's inside its gifts, the presents under the trees, the cities and the vendors.
+-- From Classic's data (CMaNGOS: what each gift holds, what comes in the mail, who sells what, the chances) and, for
+-- what Forever added, the game's own item files (15 December 2026).
+---------------------------------------------------------------------------
+local function Collectible(id) -- this item's entry on the Collection tab (pets and toys), and whether it's a toy
+  local src = type(_G.SunstoneCollect) == "table" and _G.SunstoneCollect or {}
+  for _, kind in ipairs({ "pets", "toys" }) do
+    for _, e in ipairs(type(src[kind]) == "table" and src[kind] or {}) do
+      if e.id == id then return e, kind == "toys" end
+    end
+  end
+end
+
+local function Thing(id, d, lvl) -- an item: its tooltip, the level it wants, and its collection page when it has one
+  local row = { t = E.ItemName(id), i = id, d = d, dim = (lvl and Level() < lvl) or nil }
+  local C = NS.Collect
+  local e, toy = Collectible(id)
+  if C and e then
+    local ok, own = pcall(C.Owned, e, false, toy)
+    if ok and own then row.ring, row.d = "good", d .. "  ·  you have it" end
+    row.page = function() return C.Page(e, false, toy) end
+  end
+  return row
+end
+
+local function Recipe(prof, ri, d) -- a recipe item, opening its page on the Professions tab
+  local row = { t = E.ItemName(ri), i = ri, d = d }
+  local all = E.Data().recipes
+  for _, r in ipairs(type(all) == "table" and all[prof] or {}) do
+    if r.ri == ri then
+      r.prof = prof
+      if NS.Professions and NS.Professions.RecipePage then row.page = function() return NS.Professions.RecipePage(r) end end
+      break
+    end
+  end
+  return row
+end
+
+local function NearestOf(ids) -- the closest of several NPCs
+  local pts = {}
+  for _, id in ipairs(ids) do
+    for _, p in ipairs(E.Points("Npc", id)) do pts[#pts + 1] = p end
+  end
+  return E.Nearest(pts)
+end
+
+local GOODS = { 13420, 13429, 13432, 13433, 13435 } -- Smokywood Pastures: the recipes, snowballs and wrapping paper
+local FOOD = { 13418, 13430, 13434, 13436 } -- Smokywood Pastures: the food and drink
+local PETS = { 21301, 21305, 21308, 21309 } -- in the Gaily Wrapped Present, about 1 in 4 each
+local SPECIAL = { -- in the Smokywood Pastures Special Gift: one of these, about 1 in 6 each
+  { "Blacksmithing", 17706, 165 }, { "Alchemy", 17709, 190 }, { "Engineering", 17720, 190 },
+  { "Leatherworking", 17722, 165 }, { "Tailoring", 17724, 155 }, { "Enchanting", 17725, 190 },
+}
+
+local function VeilRows(rows)
+  rows[#rows + 1] = { h = "What's inside the gifts" }
+  rows[#rows + 1] = Thing(17727, "From Treats for Greatfather Winter (level 10): one of 10 Mageroyal, 10 Light Leather, 10 Copper Bars or 4 Bolts of Linen Cloth.", 10)
+  rows[#rows + 1] = Thing(17685, "Comes in the mail a day after Treats for Greatfather Winter: 2 Candy Canes, a Blended Bean Brew, a Holiday Cheesewheel, "
+    .. "a Graccu's Homemade Meat Pie and a Graccu's Mince Meat Fruitcake.", 10)
+  rows[#rows + 1] = Thing(17712, "Comes in the mail a day after You're a Mean One... (level 30, the Abominable Greench in the Alterac Mountains). "
+    .. "Turns you into a snowman for a while.", 30)
+  rows[#rows + 1] = Thing(17726, "From A Smokywood Pastures Thank You! (after the Greench): one of the six recipes below, about 1 in 6 each.", 30)
+  for _, s in ipairs(SPECIAL) do
+    local row = Recipe(s[1], s[2], s[1] .. " " .. s[3] .. "  ·  in the Special Gift, about 1 in 6")
+    row.dim = Level() < 30 or nil
+    rows[#rows + 1] = row
+  end
+  rows[#rows + 1] = Thing(21213, "5 from Metzen the Reindeer and 5 more from The Hero of the Day (level 40; that one costs 5 gold and a Deeprock Salt). "
+    .. "Turns your mount into a reindeer for a while.", 40)
+  rows[#rows + 1] = Thing(21216, "Comes in the mail 2 days after Metzen the Reindeer: 20 Graccu's Mince Meat Fruitcakes.", 40)
+
+  rows[#rows + 1] = { h = "Presents under the trees (from Dec 25, one of each per character)" }
+  rows[#rows + 1] = Thing(21191, "Any level: 5 Winter Veil Cookies.")
+  rows[#rows + 1] = Thing(21270, "Any level: 5 Winter Veil Roasts or 5 Winter Veil Eggnogs.")
+  rows[#rows + 1] = Thing(21363, "Level 10: a Wand of Holiday Cheer, which makes people around you laugh.", 10)
+  rows[#rows + 1] = Thing(21310, "Level 20: one of the four pets below, about 1 in 4 each. One roll per character: the rest take alts or the Auction House.", 20)
+  for _, id in ipairs(PETS) do rows[#rows + 1] = Thing(id, "Companion pet  ·  in the Gaily Wrapped Present, about 1 in 4", 20) end
+  rows[#rows + 1] = Thing(21327, "Level 40: the Mechanical Greench below, and usually (about 9 in 10) 5 Preserved Holly too.", 40)
+  rows[#rows + 1] = Thing(21325, "Fights at your side for a few minutes, 3 times. The item itself lasts 10 days.", 40)
+
+  rows[#rows + 1] = { h = "In the cities" }
+  rows[#rows + 1] = E.At({ t = "Winter Revelers: /kiss one", tex = NOTE,
+    d = "They're in the inns. A kiss gets you 5 Mistletoe or 5 Fresh Holly. Use Mistletoe on someone for a Spirit buff; the holly (level 40) turns your mount into a reindeer." }, NpcAt(15760))
+  rows[#rows + 1] = Thing(17202, "Piles of Holiday Snow around the cities: 5 Snowballs each. Hardpacked Snowdrifts give Hardpacked Snowballs.")
+  rows[#rows + 1] = { t = "PX-238 Winter Wondervolt", tex = NOTE, d = "Walk through one to turn into a little holiday helper for a while. Looks only." }
+
+  rows[#rows + 1] = { h = "Smokywood Pastures vendors (by Greatfather Winter)" }
+  local goods = NearestOf(GOODS)
+  rows[#rows + 1] = E.At(Recipe("Cooking", 17200, "Cooking 1  ·  sold by the Smokywood Pastures goods vendors"), goods)
+  rows[#rows + 1] = E.At(Recipe("Cooking", 17201, "Cooking 35  ·  sold by the Smokywood Pastures goods vendors"), goods)
+  rows[#rows + 1] = E.At({ t = "Also from the goods vendors", tex = NOTE,
+    d = "Holiday Spices, Holiday Spirits, Snowballs, Fake Mistletoe, Candy Canes, and blue, green and purple wrapping paper to wrap gifts for friends." }, goods)
+  rows[#rows + 1] = E.At({ t = "The food and drink vendors", tex = NOTE,
+    d = "Greatfather's Winter Ale, Steamwheedle Fizzy Spirits, Blended Bean Brew, Green Garden Tea, Holiday Cheesewheel, Graccu's Homemade Meat Pie and Spicy Beefstick." }, NearestOf(FOOD))
+
+  rows[#rows + 1] = { h = "New in Forever" }
+  local unsold = "  ·  in Forever's files; who sells it isn't known yet"
+  rows[#rows + 1] = Recipe("Tailoring", 34319, "Tailoring 250" .. unsold)
+  rows[#rows + 1] = Recipe("Tailoring", 34261, "Tailoring 250" .. unsold)
+  rows[#rows + 1] = Recipe("Leatherworking", 34262, "Leatherworking 285" .. unsold)
+  rows[#rows + 1] = Thing(286210, "A present anyone can open (level 1), new in Forever's files. How you get it and what's inside aren't known yet. "
+    .. "In later versions of the game a quest by this name showed up under the trees on Dec 25.")
+end
+BY_KEY.veil.extra = VeilRows
+
 local function HolidayPage(x, today)
   local rows = {}
   rows[#rows + 1] = { t = x.on and "On now" or (x.s and "Coming up" or "Not on the calendar yet"), d = x.s and When(x, today) or "The game's calendar doesn't show it in the next few weeks." }
   if x.desc then rows[#rows + 1] = { t = "The game's calendar says", d = x.desc } end
+  local fr = FocusRow(x)
+  if fr then rows[#rows + 1] = fr end
   local quests, gets, seen = {}, {}, {}
   for _, q in ipairs(x.def and Index()[x.def.key] or {}) do
     if E.QuestOK(q, true) then
@@ -361,7 +556,9 @@ local function HolidayPage(x, today)
         rows[#rows + 1] = E.At({ t = (E.QuestName(i.q) or i.name) .. (done and "  (done)" or ""), tex = NOTE, d = table.concat(bits, "  ·  "), dim = done or nil, page = QuestPage(i.q) }, at)
       end
     end
-    if #gets > 0 then
+    if x.def.extra then -- (a holiday with its own list: what's inside the gifts, not only the gifts)
+      x.def.extra(rows)
+    elseif #gets > 0 then
       rows[#rows + 1] = { h = "What you can get" }
       for _, r in ipairs(gets) do rows[#rows + 1] = { t = E.ItemName(r.id), i = r.id, d = "From: " .. r.from } end
     end

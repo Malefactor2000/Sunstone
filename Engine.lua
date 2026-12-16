@@ -487,11 +487,12 @@ function E.Past(qid)
 end
 
 -- Quests still to do before this one, in order; nil = this character can't get it.
-function E.Chain(qid, depth, seen)
+-- anyTime: a holiday's quests count even when Questie thinks the holiday isn't on (the Events tab's focus: the game's calendar says it is)
+function E.Chain(qid, depth, seen, anyTime)
   depth, seen = depth or 0, seen or {}
   if seen[qid] or depth > 10 then return {} end
   seen[qid] = true
-  if not E.QuestOK(qid) then return nil end
+  if not E.QuestOK(qid, anyTime) then return nil end
   local log = E.Log()
   for _, e in pairs(List(Q("Quest", qid, "exclusiveTo"))) do if E.Done(e) or log[e] then return nil end end -- (another version done or taken)
   -- already past it: the quest it leads to is in your log or done (the game doesn't always mark the first one done, like
@@ -505,7 +506,7 @@ function E.Chain(qid, depth, seen)
   end
   for _, p in pairs(List(QuestField(qid, "preQuestGroup", 7))) do
     if not E.Done(p) then
-      local sub = E.Chain(p, depth + 1, seen)
+      local sub = E.Chain(p, depth + 1, seen, anyTime)
       if not sub then return nil end
       add(sub, p)
     end
@@ -517,7 +518,7 @@ function E.Chain(qid, depth, seen)
     for _, p in pairs(single) do
       local copy = {}
       for k in pairs(seen) do copy[k] = true end
-      local sub = E.Chain(p, depth + 1, copy)
+      local sub = E.Chain(p, depth + 1, copy, anyTime)
       if sub and log[p] then best, bestQ = sub, p break end -- the one you already have (Call of Fire: one start per race)
       if sub and (not best or #sub < #best) then best, bestQ = sub, p end
     end
@@ -626,10 +627,32 @@ function E.Centroid(pts)
   return E.Point(best, x / n, y / n)
 end
 
--- Quest XP (Questie's Forever table, recorded sessions), at your level the way the game pays it
+-- What one of your characters was really paid for a quest (Recorder.lua writes down every turn-in), worked back to its full XP:
+-- Forever pays some quests far more than Classic's tables say (its dungeon quests two to three times as much), and pays the rest
+-- the same, less for quests below you the way Classic does (E.AdjustedXP). -> full XP, quest level; nil if no one has turned it in
+-- (or did when it paid a fifth or less: too rounded to work back from).
+function E.Paid(qid, ql)
+  local rq = NS.db and type(NS.db.rec) == "table" and type(NS.db.rec.quests) == "table" and NS.db.rec.quests[qid]
+  if type(rq) ~= "table" or not tonumber(rq.x) or rq.x <= 0 or not tonumber(rq.l) or rq.l >= 60 then return nil end
+  ql = ql or E.QuestLevel(qid)
+  if type(ql) ~= "number" or ql <= 0 then return nil end
+  local mult = math.min(10, math.max(1, 2 * (ql - rq.l) + 20))
+  if mult < 3 then return nil end
+  return math.floor(rq.x * 10 / mult + 0.5), ql
+end
+-- ...and the money it paid (nil: nobody has turned it in below level 60, where the game pays money in place of XP)
+function E.PaidMoney(qid)
+  local rq = NS.db and type(NS.db.rec) == "table" and type(NS.db.rec.quests) == "table" and NS.db.rec.quests[qid]
+  if type(rq) ~= "table" or not tonumber(rq.m) or not tonumber(rq.l) or rq.l >= 60 then return nil end
+  return rq.m
+end
+
+-- Quest XP (what it paid you, else Questie's Forever table, else what the quest window said), at full: E.AdjustedXP makes it yours
 function E.QuestXP(qid)
   local t = NS.QuestDB.XPTable()
   local e = t and t[qid]
+  local paid, pl = E.Paid(qid, type(e) == "table" and tonumber(e[1]) or nil)
+  if paid then return paid, pl end
   if type(e) ~= "table" then
     local r = NS.db and type(NS.db.qrec) == "table" and NS.db.qrec[qid] -- what one of your characters was paid
     if type(r) == "table" and tonumber(r.xp) and tonumber(r.l) then return tonumber(r.xp), tonumber(r.l) end
@@ -1256,7 +1279,7 @@ local OBJECTIVE, OVERHEAD = 6, 2
 
 local function QuestMinutes(qid, p, inLog)
   local from = p or E.Here()
-  local work = OVERHEAD
+  local work, objs = OVERHEAD, 0
   local spots, has = E.ObjectiveSpots(qid)
   local complete = inLog and inLog.complete
   if complete then spots = {} end
@@ -1265,9 +1288,19 @@ local function QuestMinutes(qid, p, inLog)
   for _, pts in ipairs(spots) do
     local c = E.Centroid(pts)
     local y = c and E.Yards(from, c)
-    work = work + OBJECTIVE + ((y and y ~= math.huge) and 2 * y * DETOUR / Speed() / 60 or 4)
+    work = work + ((y and y ~= math.huge) and 2 * y * DETOUR / Speed() / 60 or 4)
+    objs = objs + OBJECTIVE
     last = c or last
   end
+  -- how long its objectives really took one of yours (QuestRec.lua times them), against the usual minutes an objective
+  local QR = NS.QuestRec
+  local okT, rec, timed = pcall(QR and QR.WorkSecs or error, qid)
+  if okT and rec and rec > 0 and #spots > 0 then
+    local k = NS.Route and NS.Route.TIMED or 4
+    local w = timed / (timed + k)
+    objs = w * rec / 60 + (1 - w) * objs
+  end
+  work = work + objs
   local fin = Q("Quest", qid, "finishedBy")
   local handIn
   if type(fin) == "table" then
@@ -1282,6 +1315,7 @@ local function QuestMinutes(qid, p, inLog)
   end
   return work + (handIn or 2), #spots
 end
+E.QuestMinutes = QuestMinutes
 
 E.HUB_REACH = 45 -- minutes: how far out quest givers are looked at for the next quest hub
 function E.FindQuests(done)

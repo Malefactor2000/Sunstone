@@ -256,8 +256,11 @@ X.HUB_R = 400        -- yards: quest givers this close together are one place
 X.LOW = 7            -- levels below you from which a quest pays only a fraction of its XP
 X.OVERSEAS = 20      -- minutes a quest on the other continent costs for the boat or zeppelin (half of there and back)
 
--- a quest's money: Questie's database has none, so Sunstone's own (Classic's) is asked as well
+-- a quest's money: what it paid one of your characters (Forever's own quests are in no database), else the databases (Questie's
+-- has none, so Sunstone's own, Classic's, is asked as well)
 local function QuestMoney(qid)
+  local paid = E.PaidMoney and E.PaidMoney(qid)
+  if paid then return paid end
   local v = tonumber(E.Q("Quest", qid, "rewardMoney"))
   local own = NS.QuestDB and NS.QuestDB.own
   if not v and own and own.Quest then v = tonumber(own.Quest.Get(qid, "rewardMoney")) end
@@ -271,8 +274,9 @@ local function CopperXP(L) -- XP per copper, in the quests about your level
   if m ~= nil then return m or nil end
   local sx, sm, n = 0, 0, 0
   for qid, e in pairs(E.QuestXPTable() or {}) do
-    local lvl, base = type(e) == "table" and tonumber(e[1]), type(e) == "table" and tonumber(e[2])
-    if lvl and base and base > 0 and lvl >= L - 3 and lvl <= L + 3 then
+    local lvl = type(e) == "table" and tonumber(e[1])
+    local base = lvl and lvl >= L - 3 and lvl <= L + 3 and E.QuestXP(qid) -- (what it really paid, where one of yours did it)
+    if base and base > 0 then
       local money = QuestMoney(qid)
       if money and money > 0 then sx, sm, n = sx + E.AdjustedXP(lvl, base, L), sm + money, n + 1 end
     end
@@ -732,6 +736,7 @@ function X.SetOn(on)
   Cfg().run = on and true or false
   if on then
     if type(Cfg().focus) == "table" then R.Focus(nil) end
+    Cfg().event = nil -- (the run and an event focus don't go together: switching the run on ends the focus)
     if not Cfg().enabled then R.Enable(true) else Changed() end
     X.Choose(true)
   else
@@ -852,7 +857,13 @@ function X.Page()
       .. "a quarter once you can pay for it; a gear upgrade by how much it adds to what you wear; a quest that opens a good next one gets part of that one's XP. "
       .. "Each has to beat plain killing, more or less. Up to " .. X.MAX .. " at a time and no more than your log has room for; elite and "
       .. "dungeon quests only if you switch them on yourself. When you hand something in and a new quest opens up, it's looked at too. The Quests tab's route "
-      .. "order changes the mix: XP counts XP only, Rewards counts gold and gear double. Creature XP on its own is on the Grind tab." }
+      .. "order changes the mix: XP counts XP only, Rewards counts gold and gear double. Creature XP on its own is on the Grind tab.\n\n"
+      .. "Your own play comes first: a quest one of your characters has turned in counts what it really paid (Forever pays its dungeon quests and some "
+      .. "others two to three times Classic's XP), kills are timed at your own pace, quest items drop at the rate your own corpses gave them, and "
+      .. "objectives your characters have worked on count how long they really took, drop luck included. Only questing is timed: a break, a long trip "
+      .. "or an errand (a vendor, the bank, mail, a trainer, a flight, crafting, fishing, a town) starts the timer over, skinning or a herb on the way "
+      .. "comes off, grinding creatures no quest wants is left out, and dungeons and groups aren't timed. The more often a quest's been timed, the more "
+      .. "it counts against the estimate." }
   return { title = "Your round", icon = I .. "INV_Misc_Map_01", rows = rows, sub = "Pick up, do, hand in: one loop" }
 end
 

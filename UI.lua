@@ -204,6 +204,13 @@ local function QuestRows()
                           .. "the quests you switched On.",
                         actLabel = "Clear", act = function() R.Focus(nil) end }
   end
+  local ev = R.EventFocus and R.EventFocus()
+  if ev then
+    rows[#rows + 1] = { t = "Routing only: " .. ev.name, hot = true, key = "evfocusq",
+                        d = "Its quests are On and the rest of your log is Off until you press All quests (or the event ends). "
+                          .. "Only this still routes one quest.",
+                        actLabel = "All quests", act = function() NS.Events.Focus(nil) end }
+  end
   if #quests == 0 then
     rows[#rows + 1] = { t = "No quests in your log", d = "" }
     if NS.QuestFind then NS.QuestFind.IdeaRows(rows) end
@@ -236,7 +243,7 @@ local function QuestRows()
     rows[#rows + 1] = { t = (q.title or "?") .. (q.level and ("  (" .. q.level .. ")") or ""), d = table.concat(bits, "  ·  "),
                         dim = off and focus ~= qid, hot = focus == qid, ring = off and "warn" or "good", key = "ql" .. qid,
                         page = NS.QuestFind and function() return NS.QuestFind.Page(qid) end or nil,
-                        actLabel = off and "Off" or "On", act = function() R.Toggle(qid) end,
+                        actLabel = (not ev) and (off and "Off" or "On") or nil, act = (not ev) and function() R.Toggle(qid) end or nil,
                         act2Label = focus == qid and "Routing" or "Only this",
                         act2 = function() if focus ~= qid then R.Focus(qid) end end }
   end
@@ -270,6 +277,13 @@ local function RouteRows()
                   .. "worth it. The Quests tab picks which of yours and in what order, or just one quest." }
     if X and R then X.Rows(rows) end
     return rows
+  end
+  local ev = R.EventFocus and R.EventFocus()
+  if ev then
+    rows[#rows + 1] = { t = "Only: " .. ev.name .. " quests", hot = true, key = "evfocus",
+                        d = string.format("The route takes this event's quests: %d in your log and %d to pick up now. Your other "
+                          .. "quests (and the XP run) wait until All quests, or the event's end.", ev.inLog, #ev.more),
+                        actLabel = "All quests", act = function() NS.Events.Focus(nil) end }
   end
   local focus = NS.cdb.route.focus
   if type(focus) == "table" and focus.id then

@@ -56,6 +56,7 @@ local function Services()
   local _, token = UnitClass("player")
   if type(token) == "string" and token ~= "" then
     list[#list + 1] = { "trainer:" .. token:lower(), "Your class trainer", I .. "INV_Misc_Book_11" }
+    if token == "HUNTER" then list[#list + 1] = { "trainer:pet", "Pet trainer", I .. "Ability_Hunter_BeastTraining" } end
   end
   for _, p in ipairs(Professions()) do
     local icon = NS.MapPins and NS.MapPins.ProfIcon and NS.MapPins.ProfIcon(p)

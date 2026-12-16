@@ -102,10 +102,17 @@ end
 function PP.Reduction(armor, L) return armor / (armor + 400 + 85 * L) end -- against something of the same level (Classic's rule)
 
 -- your own pet's real numbers against what Sunstone works out for it: how far off the estimate is
-local function Yard() local y = NS.cdb and NS.cdb.petReal; return type(y) == "table" and y or nil end
+local TRAIT
+local function Yard()
+  local y = NS.cdb and NS.cdb.petReal
+  if type(y) ~= "table" then return nil end
+  -- (read before 2.8.1, when a speed trait was counted as more damage: the same reading by today's rule)
+  if y.trait and TRAIT[y.trait] and not y.even then y.dps = (tonumber(y.dps) or 1) * (1 + TRAIT[y.trait] / 100); y.even = true end
+  return y
+end
 
 -- Forever's attack-speed traits (the client's own spells and text): how much faster (or slower) than the usual 2.0 seconds
-local TRAIT = { ["Faster Attack I"] = 17, ["Faster Attack II"] = 25, ["Faster Attack III"] = 33, ["Faster Attack IV"] = 43, ["Faster Attack V"] = 54,
+TRAIT = { ["Faster Attack I"] = 17, ["Faster Attack II"] = 25, ["Faster Attack III"] = 33, ["Faster Attack IV"] = 43, ["Faster Attack V"] = 54,
                 ["Faster Attack VI"] = 67, ["Faster Attack VII"] = 100, ["Slower Attack I"] = -17, ["Slower Attack II"] = -20, ["Slower Attack III"] = -26 }
 PP.TRAIT = TRAIT
 function PP.TraitSpeed(name) -- "Faster Attack III" -> 1.5 (seconds between attacks)
@@ -135,11 +142,12 @@ function PP.Numbers(f, L, set, npc, raw, trait)
   hp, armor = hp * (y and y.hp or 1), armor * (y and y.armor or 1)
   local ap = 2 * base[3] - 20
   local hit = (L - math.floor(L / 4)) * 1.25 + math.max(0, ap) / 14 * 2
-  -- a speed trait makes the same hits come faster (the game's own text: "Increases attack speed by 33%"), so it adds damage; a speed
-  -- from anywhere else only changes how the same damage is split into hits
+  -- an attack speed, from a trait or the beast itself, only changes how the same damage is split into hits: a player's pet
+  -- sheet at level 22 (16 December 2026): Slydris (Faster Attack III, 1.5 s) 35-46 a hit, a Gray Fox (2.0 s) 46-61, so 27.0 and 26.8 a
+  -- second. The trait's own text only says "Increases attack speed by 33%"; the smaller hits are the server's
   local tr
   if trait == nil then tr = PP.Trait(npc) elseif TRAIT[trait or ""] then tr = trait end
-  local dps = hit / 2 * (tr and (1 + TRAIT[tr] / 100) or 1) * (1 + fam[1] / 100) * (y and y.dps or 1)
+  local dps = hit / 2 * (1 + fam[1] / 100) * (y and y.dps or 1)
   local speed = (tr and PP.TraitSpeed(tr)) or List(Num().speed)[npc or 0] or (NS.db and type(NS.db.petSpeed) == "table" and N(NS.db.petSpeed[npc or 0])) or 2
   o.dpsCalm = dps
   o.dps, o.speed, o.hit = dps * HAPPY, speed, dps * HAPPY * speed
@@ -405,7 +413,7 @@ function PP.ReadPet()
   me.happy = N(happy)
   -- (its speed trait is the game's, not an error to correct for: the one it has now, read off the pet itself)
   local npc, trait = PetNpc(), PP.LiveTrait() or false
-  me.trait = trait or nil
+  me.trait, me.even = trait or nil, true
   local o = PP.Numbers(f, L, set, npc, true, trait)
   local plain = PP.Numbers(f, L, {}, npc, true, trait)
   local extraHp, extraAr = o.hp - plain.hp, o.armor - plain.armor
@@ -891,7 +899,7 @@ function PP.Rows(rows)
         local a, st = PP.Skill(k[1])
         local r = st and st.r[k[2]]
         rows[#rows + 1] = { t = string.format("%s, rank %d", k[1], k[2]), tex = Icon(a.icon), spell = r and r[1],
-                            d = "Tame it and fight alongside it until you've learned this, then you can teach it to any pet whose family can have it (pet level " .. (r and r[2] or "?") .. ").",
+                            d = "Tame it and fight with it until it uses this (once was enough on Forever; check Beast Training with your own pet out), then you can teach it to any pet whose family can have it (pet level " .. (r and r[2] or "?") .. ").",
                             page = NS.Pets.SkillPage and function() return NS.Pets.SkillPage(a) end or nil }
       end
     end

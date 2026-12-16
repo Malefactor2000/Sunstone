@@ -80,6 +80,13 @@ function C.Drops(item, extra)
       if e.npc == id and not e.p and s.of >= 20 and s.n > 0 then e.p, e.from = s.n / s.of, string.format("%d of %d corpses of %d players", s.n, s.of, s.players) end
     end
   end
+  local said = List(Src().said)[item] -- what a player on Forever reported, only where nothing better is known
+  for k = 1, #List(said), 2 do
+    Add(said[k])
+    for _, e in ipairs(out) do
+      if e.npc == said[k] and not e.p and type(said[k + 1]) == "number" then e.p, e.from = said[k + 1], "what a player on Forever reported" end
+    end
+  end
   table.sort(out, function(a, b) return (a.p or 0) > (b.p or 0) end)
   return out, r and r[1] or #out, r and r[2], r and r[3]
 end
