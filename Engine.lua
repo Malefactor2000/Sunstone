@@ -410,6 +410,8 @@ function E.QuestReq(qid) return tonumber(QuestField(qid, "requiredLevel", 3)) or
 
 -- quests that aren't there for you: hidden by Questie, or a holiday's while it isn't on
 local corrections, events
+local scourge, scourgeOn = {}, false -- the Scourge Invasion's quests (the days before Naxxramas opens), and whether Questie says it's on
+local SCOURGE = -368
 local SEASONAL = { [-22] = true, [-284] = true, [-364] = true, [-366] = true, [-368] = true, [-369] = true, [-370] = true,
                    [-374] = true, [-375] = true, [-376] = true, [-1001] = true, [-1002] = true, [-1003] = true, [-1005] = true }
 function E.Blocked(qid) -- (taken out by Questie: not a holiday's)
@@ -424,9 +426,26 @@ function E.Hidden(qid)
       if ok and type(c) == "table" and type(c.hiddenQuests) == "table" then corrections = c end
       local ok2, e = pcall(QuestieLoader.ImportModule, QuestieLoader, "QuestieEvent")
       if ok2 and type(e) == "table" and e.IsEventQuest and e.IsEventActiveForQuest then events = e end
+      -- (the Scourge Invasion is neither a holiday nor hidden in Questie: it has a list and a switch of its own)
+      local function Module(name)
+        local ok3, m = pcall(QuestieLoader.ImportModule, QuestieLoader, name)
+        return ok3 and type(m) == "table" and m or {}
+      end
+      local lists, phases = Module("QuestieQuestBlacklist"), Module("ContentPhases")
+      for _, k in ipairs({ "InvasionQuests", "WotlkInvasionQuests" }) do
+        for id in pairs(type(lists[k]) == "table" and lists[k] or {}) do scourge[id] = true end
+      end
+      local on, ask = phases.IsInvasionActive, phases.IsInvasionActiveForCurrentFlavor
+      if type(ask) == "function" then -- Questie 12.21 asks by the game's version; before that, by expansion
+        local ok3, yes = pcall(ask)
+        scourgeOn = ok3 and yes == true
+      else
+        scourgeOn = type(on) == "table" and on[Module("Expansions").Current or 0] == true
+      end
     end
   end
   if corrections and corrections.hiddenQuests[qid] then return true end
+  if scourge[qid] or Q("Quest", qid, "zoneOrSort") == SCOURGE then return not scourgeOn end
   if events then
     local ok, is = pcall(events.IsEventQuest, qid)
     if ok and is then
@@ -1428,6 +1447,7 @@ local function Gray(l)
   if l <= 5 then return 0 elseif l <= 39 then return l - math.floor(l / 10) - 5 end
   return l - math.floor(l / 5) - 1
 end
+E.GrayLevel = Gray -- the highest level that's gray (no XP) to a level-l player
 function E.KillXP(pl, ml)
   if pl >= 60 or ml <= 0 then return 0 end
   local base = pl * 5 + 45

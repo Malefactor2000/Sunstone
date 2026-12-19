@@ -1285,6 +1285,7 @@ function R.BuildNodes(here)
     if type(qid) ~= "number" or seen[qid] or R.skipped[qid .. ":pickup"] then return end
     if C_QuestLog.IsQuestFlaggedCompleted and C_QuestLog.IsQuestFlaggedCompleted(qid) then return end
     if NS.Engine and NS.Engine.Past and NS.Engine.Past(qid) then return end -- (another version, or the next quest, already taken)
+    if NS.Engine and NS.Engine.Hidden and NS.Engine.Hidden(qid) then return end -- (an event's that isn't on: nobody is there to give it)
     seen[qid] = true
     more[#more + 1] = qid
   end

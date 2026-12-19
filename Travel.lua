@@ -594,7 +594,7 @@ end
 -- the zone on the other side (a zone crossing); nil for any other spot. x, y: 0-100.
 function T.Exit(m, x, y)
   for _, n in ipairs(Build().nodes) do
-    if n.m == m and math.abs(n.x - x) < 0.02 and math.abs(n.y - y) < 0.02 then
+    if Canon(n.m) == Canon(m) and math.abs(n.x - x) < 0.02 and math.abs(n.y - y) < 0.02 then
       if n.kind == "ride" and n.ride ~= "tram" then return "ride", n.inst end
       if n.kind == "cross" then return "cross", n.to end
     end

@@ -40,7 +40,7 @@ local USE = { -- skill -> what it's good for
   Dismember = "A hard, crippling bite.",
   Pinch = "Pins the target's attention or movement: see its text below.",
   ["Dust Cloud"] = "Kicks up dust so enemies near it miss more.",
-  ["Trickster's Dance"] = "Dodges half the blows and attacks faster for a while: good when it's in trouble.",
+  ["Trickster's Dance"] = "For 12 seconds it dodges half the blows and attacks much faster, once every 3 minutes. Take it off automatic and save it for a hard fight, or use it with Bestial Wrath.",
   ["Sonic Blast"] = "Damage from a little way off, and the target casts slower: good against casters.",
   ["Mine!"] = "The birds of prey's own skill: see its text below.",
   ["Great Stamina"] = "More health. Cheap and always useful: buy it as soon as you can.",
@@ -98,7 +98,9 @@ local function TrainingPage()
                         .. "player's find: Cower took Growl's spot, 14 December 2026)." }
   rows[#rows + 1] = { t = "Training points", still = true,
                       d = "Your pet's level times (its loyalty level - 1). A newly tamed pet has none (loyalty 1: a player's new level-10 pet had 0): keep it "
-                        .. "fed and fighting with you and its loyalty grows. Beast Training shows how many it has, at the bottom." }
+                        .. "fed and fighting with you and its loyalty grows. Beast Training shows how many it has, at the bottom.\n"
+                        .. "Loyalty has six levels: 1 Rebellious, 2 Unruly, 3 Submissive, 4 Dependable, 5 Faithful, 6 Best Friend. So a level 20 pet has 0, 20, 40, "
+                        .. "60, 80 or 100 points. If you've taught it nothing yet, its points divided by its level, plus 1, is its loyalty." }
   rows[#rows + 1] = { t = "Passive skills", still = true,
                       d = "Great Stamina, Natural Armor and the resistances work on their own once taught: there's nothing to press." }
   rows[#rows + 1] = { t = "Stables", still = true,
@@ -459,6 +461,18 @@ local function FamiliesPage()
   return { title = "Pet families", icon = I .. "Ability_Hunter_Pet_Cat", rows = rows, sub = "Hunter pets" }
 end
 
+-- Pet XP comes from kills alone (a player's find, 17 December 2026; Warcraft Tavern's Forever guide says the same, with the quarter and the
+-- stop at your level). Whether it goes on once the hunter is 60 is only known from Classic players: said so until someone sees it.
+local function LevelingRow()
+  local L = Level()
+  local from = IsClass("HUNTER") and L >= 10 and string.format(" (about level %d and up for you now)", E.GrayLevel(L) + 1) or ""
+  return { t = "How pets gain levels", still = true, tex = Icon("Ability_Hunter_BeastCall"),
+           d = "Only from kills: quests and rested XP give your pet nothing. It gets about a quarter of your XP for each enemy you kill, and the enemy has to be "
+             .. "green or higher to you" .. from .. ". One that's gray to you gives it nothing, even if it's a fair fight for the pet. It can't pass your own level.\n"
+             .. "So a pet far below you is slow to catch up. Tame close to your level, or take the low one out when a quest has you killing a lot of green enemies.\n"
+             .. "At level 60 you earn no XP yourself. Classic players say green enemies (about level 48 and up) still level a pet then; not confirmed on Forever yet." }
+end
+
 function Pt.Hunter(rows)
   local L, mine = Level(), IsClass("HUNTER")
   local panel = NS.PetPlan and NS.PetPlan.Row()
@@ -469,6 +483,7 @@ function Pt.Hunter(rows)
   rows[#rows + 1] = { t = L < 10 and mine and "Pets come at level 10" or "Where to start", still = true,
                       d = "A hunter's taming quests start at level 10. Tame something close to your own level, keep it fed (a happy pet hits harder), and give it Growl, Great Stamina "
                         .. "and Natural Armor from a pet trainer first: those suit every pet." }
+  rows[#rows + 1] = LevelingRow()
   rows[#rows + 1] = { t = "How pet skills work", tex = Icon("Ability_Hunter_BeastTraining"), page = TrainingPage,
                       d = "Learn from a pet trainer or by taming a beast that has the skill, then teach it with Beast Training." }
   rows[#rows + 1] = { h = "Suggestions: what do you want it for?" }

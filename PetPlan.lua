@@ -183,6 +183,11 @@ function PP.Numbers(f, L, set, npc, raw, trait)
       e.dps = n * e.dmg
       e.every = 1 / n
       o.skillDps = o.skillDps + e.dps
+    elseif e.n == "Trickster's Dance" and e.r[4] > 0 then
+      -- no damage of its own: 30% less time between attacks for 12 seconds (the skill's own text), shared out over its 3-minute cooldown
+      e.dps = o.dps * (1 / 0.7 - 1) * 12 / e.r[4]
+      e.every = e.r[4]
+      o.skillDps = o.skillDps + e.dps
     end
   end
   o.hp, o.armor = math.floor(hp + 0.5), math.floor(armor + 0.5)
@@ -391,6 +396,30 @@ function PP.NoteKeeps(f)
   return k
 end
 
+-- Your pet's loyalty (1 to 6) and its training points, when the game says: its own loyalty text ("(Loyalty Level 3) Submissive" in
+-- Classic), else worked out from the points (level x (loyalty - 1)) -> loyalty, points, points spent; nil = not known
+local function ReadLoyalty(L)
+  local function Ask(fn) if type(fn) ~= "function" then return nil end local r = { pcall(fn) } if r[1] then return r[2], r[3] end end
+  local text = Ask(GetPetLoyalty)
+  local total, spent = Ask(GetPetTrainingPoints)
+  total, spent = N(total), N(spent)
+  local lo = N(text)
+  if Plain(text) and type(text) == "string" then
+    lo = tonumber(text:match("%d"))
+    for k, n in ipairs(LOYALTY) do if not lo and text:find(n, 1, true) then lo = k end end
+  end
+  if not lo and total and L and L > 0 and total >= 0 and total % L == 0 then lo = total / L + 1 end
+  return lo and lo >= 1 and lo <= 6 and lo or nil, total, spent
+end
+-- The loyalty the planner works with -> level, and whether it's your own pet's: the one you clicked to, else your pet's (its family on
+-- show), else 6, what any pet can grow to
+function PP.Loyalty()
+  local s, me = PP.State(), NS.cdb.petReal
+  local mine = type(me) == "table" and me.fam == s.fam and N(me.loyalty) or nil
+  local k = N(s.loy) or mine or 6
+  return k, k == mine, mine
+end
+
 function PP.ReadPet()
   if not (IsHunter() and UnitExists and UnitExists("pet")) or (UnitAffectingCombat and UnitAffectingCombat("pet")) then return nil end
   local f = UnitFamily("pet")
@@ -411,6 +440,7 @@ function PP.ReadPet()
   lo, hi = N(lo), N(hi)
   if lo and hi and N(speed) and speed > 0 then me.dps0 = (lo + hi) / 2 / speed end
   me.happy = N(happy)
+  me.loyalty, me.tp, me.spent = ReadLoyalty(L)
   -- (its speed trait is the game's, not an error to correct for: the one it has now, read off the pet itself)
   local npc, trait = PetNpc(), PP.LiveTrait() or false
   me.trait, me.even = trait or nil, true
@@ -431,7 +461,6 @@ end
 function PP.State()
   local s = NS.cdb.petPlan
   if type(s) ~= "table" then s = {}; NS.cdb.petPlan = s end
-  s.loyalty = N(s.loyalty) or 6
   if type(s.sets) ~= "table" then s.sets = {} end
   if s.follow == nil then s.follow = true end
   if not PP.Family(s.fam) then s.fam, s.npc = "Cat", nil end
@@ -442,7 +471,7 @@ function PP.Set(fam)
   local s = PP.State()
   local f = PP.Family(fam or s.fam)
   local t = s.sets[f.n]
-  if type(t) ~= "table" then return PP.BestSet(f, PP.Level(), s.loyalty), f end
+  if type(t) ~= "table" then return PP.BestSet(f, PP.Level(), (PP.Loyalty())), f end
   local has, out = {}, {}
   for _, n in ipairs(PP.SkillsOf(f)) do has[n] = true end
   for n in pairs(t) do if has[n] then out[n] = true end end
@@ -468,7 +497,7 @@ function PP.PickFamily(name)
   local s = PP.State()
   local f = PP.Family(name)
   if not f then return end
-  s.fam, s.npc = name, Start(f)
+  s.fam, s.npc, s.loy = name, Start(f), nil
   Redo()
 end
 function PP.Pick(npc, quiet)
@@ -596,7 +625,19 @@ local function Make(row)
   p.bars = {}
   for k = 1, 5 do p.bars[k] = Lk.Bar(p, 18) end
   p.tpBar = Lk.Bar(p, 15)
-  p.loyal = NS.Button(p, "", 128, function() local s = PP.State(); s.loyalty = s.loyalty % 6 + 1; Redo() end)
+  p.loyal = NS.Button(p, "", 140, function()
+    local now, _, mine = PP.Loyalty()
+    local k = now % 6 + 1
+    PP.State().loy = k ~= mine and k or nil
+    Redo()
+  end)
+  p.loyal:HookScript("OnEnter", function(self)
+    if not self.about then return end
+    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    NS.Safe("tooltip", self.about, self)
+    GameTooltip:Show()
+  end)
+  p.loyal:HookScript("OnLeave", function() GameTooltip:Hide() end)
   p.best = NS.Button(p, "Best set", 58, function() PP.State().sets[PP.State().fam] = nil; Redo() end)
   p.none = NS.Button(p, "Clear", 44, function() PP.State().sets[PP.State().fam] = {}; Redo() end)
   for k = 1, SLOTS do
@@ -621,7 +662,7 @@ local function Make(row)
     local me = PP.ReadPet() or Yard()
     if not me then NS.Print("Call your pet first.") return end
     local s = PP.State()
-    s.fam, s.npc, s.level = me.fam, nil, me.level
+    s.fam, s.npc, s.level, s.loy = me.fam, nil, me.level, nil
     s.sets[me.fam] = me.set
     Redo()
   end)
@@ -769,20 +810,33 @@ local function Update(p, width)
   for n in pairs(set) do if PASSIVE[n] and PP.Rank(n, L) then pas[#pas + 1] = n end end
   table.sort(pas)
   p.slotText:SetText(string.format("%d of %d active skills%s", #act, SLOTS, #pas > 0 and ("\nAlways on: " .. table.concat(pas, ", ")) or ""))
-  local tpMax = L * (s.loyalty - 1)
+  local loy, isMine, mine = PP.Loyalty()
+  local tpMax = L * (loy - 1)
   p.tpBar:ClearAllPoints()
   p.tpBar:SetPoint("TOPLEFT", x0, y1 - 41)
-  p.tpBar:SetWidth(bw - 134)
+  p.tpBar:SetWidth(bw - 146)
   p.tpBar:Set("Training points", tpMax > 0 and o.tp / tpMax or (o.tp > 0 and 1 or 0), string.format("%d of %d%s", o.tp, tpMax, o.unknown > 0 and " (+?)" or ""), o.tp > tpMax and C.red or { 0.24, 0.36, 0.55 })
   p.tpBar.about = function()
     Lk.TipLine("Training points", C.accent)
-    Lk.TipLine("A pet has its level times (loyalty - 1): " .. L .. " x " .. (s.loyalty - 1) .. " = " .. tpMax .. ".")
+    Lk.TipLine("A pet has its level times (loyalty - 1): " .. L .. " x " .. (loy - 1) .. " = " .. tpMax .. ".")
+    local me = NS.cdb.petReal
+    if mine and N(me.tp) then Lk.TipLine(string.format("Your pet now (level %d, loyalty %d): %d points, %d of them spent.", me.level, mine, me.tp, N(me.spent) or 0)) end
     if o.tp > tpMax then Lk.TipLine("This set needs more than it has.", C.warn) end
     if o.unknown > 0 then Lk.TipLine("What " .. o.unknown .. " of these skills cost isn't known yet (new in Forever).", C.dim) end
   end
   p.loyal:ClearAllPoints()
   p.loyal:SetPoint("LEFT", p.tpBar, "RIGHT", 6, 0)
-  p.loyal:SetText("Loyalty: " .. LOYALTY[s.loyalty])
+  p.loyal:SetText("Loyalty " .. loy .. ": " .. LOYALTY[loy])
+  p.loyal.about = function()
+    Lk.TipLine("Loyalty: how much your pet trusts you", C.accent)
+    Lk.TipLine("The more it has, the more training points it gets to learn skills with. At level " .. L .. ":")
+    for k, n in ipairs(LOYALTY) do
+      Lk.TipLine(string.format("%d  %s: %d points%s", k, n, L * (k - 1), k == mine and "  (your pet now)" or ""), k == loy and C.accent or C.text)
+    end
+    Lk.TipLine("Every new pet starts at 1 with no points. It goes up a level at a time while your pet is out, fed and killing with you: there's nothing to press.")
+    if not mine then Lk.TipLine("To find your own pet's: open Beast Training with it out. If nothing's been taught yet, its points divided by its level, plus 1, is its loyalty.", C.dim) end
+    Lk.TipLine(isMine and "Click to see what it could learn at another level." or "Click to change the level this page plans for.", C.dim)
+  end
   -- buttons under the picture
   local y2 = top0 - 228 - 8
   local u = PP.Unit("target")
