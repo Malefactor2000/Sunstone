@@ -398,8 +398,75 @@ local function Prune()
   end
 end
 
+---------------------------------------------------------------------------
+-- What a quest giver really offers you. Every database, the game's own cache too, said Sticks and Bones (Brill) opens at 4, but a
+-- mage at 6 couldn't take it (23 December 2026): so when you open a giver's window and a quest Sunstone would send you for isn't
+-- in its list, that quest waits until your next level (NS.cdb.notyet; Engine.QuestReq), or until you see it offered.
+---------------------------------------------------------------------------
+local function Offered(greeting)
+  local out = {}
+  if greeting then
+    if not (GetNumAvailableQuests and GetAvailableQuestInfo) then return nil end
+    for i = 1, GetNumAvailableQuests() or 0 do
+      local id = select(5, GetAvailableQuestInfo(i))
+      if type(id) ~= "number" or id <= 0 then return nil end -- (can't tell which: nothing is learned from this window)
+      out[id] = true
+    end
+    return out
+  end
+  if not (C_GossipInfo and C_GossipInfo.GetAvailableQuests) then return nil end
+  local list = C_GossipInfo.GetAvailableQuests()
+  if type(list) ~= "table" then return nil end
+  for _, q in ipairs(list) do
+    if type(q) ~= "table" or type(q.questID) ~= "number" then return nil end
+    out[q.questID] = true
+  end
+  return out
+end
+
+function R.AtGiver(greeting)
+  local E, offered = NS.Engine, Offered(greeting)
+  local g = NS.GUID("npc")
+  local npc = type(g) == "string" and g:match("^Creature%-") and tonumber((select(6, strsplit("-", g))))
+  if not (offered and npc and NS.cdb) then return end
+  NS.cdb.notyet = type(NS.cdb.notyet) == "table" and NS.cdb.notyet or {}
+  local not_, level, changed, log = NS.cdb.notyet, UnitLevel("player") or 1, false, E.Log()
+  for id, at in pairs(not_) do if offered[id] or type(at) ~= "number" or at < level then not_[id] = nil changed = changed or offered[id] end end
+  local name = E.NpcName(npc)
+  local ask = {}
+  local starts = E.Q("Npc", npc, "questStarts")
+  for _, id in pairs(type(starts) == "table" and starts or {}) do ask[id] = true end
+  local goal = NS.cdb.goal
+  for _, l in ipairs({ NS.XPRun and NS.XPRun.List() or {}, type(goal) == "table" and type(goal.quests) == "table" and goal.quests or {} }) do
+    for _, id in ipairs(l) do
+      if type(id) == "number" and not ask[id] then
+        local _, who, item = E.QuestStart(id)
+        if who and who == name and not item then ask[id] = true end
+      end
+    end
+  end
+  for id in pairs(ask) do
+    if type(id) == "number" and not offered[id] and not not_[id] and not log[id] and not E.Past(id) and E.QuestReq(id) <= level and E.QuestOK(id) then
+      local chain = E.Chain(id)
+      if chain and #chain == 0 then
+        not_[id], changed = level, true
+        local routed = false
+        for _, s in ipairs(NS.Route and NS.Route.stops or {}) do if s.key == id .. ":pickup" then routed = true end end
+        if routed then NS.Print(string.format("%s hasn't got \"%s\" for you yet. Sunstone will look again at level %d.", name or "This quest giver", E.QuestName(id), level + 1)) end
+      end
+    end
+  end
+  if changed then
+    if NS.QuestPins and NS.QuestPins.Refresh then NS.Safe("quest pins", NS.QuestPins.Refresh) end
+    if NS.XPRun and NS.XPRun.Again then NS.XPRun.Again(1) end
+    if NS.Route and NS.Route.Compute then NS.Safe("route", NS.Route.Compute, true) end
+  end
+end
+
 function R:Init()
   NS.Safe("quest record", Prune)
+  NS.On("GOSSIP_SHOW", function() NS.Safe("quests offered", R.AtGiver) end)
+  NS.On("QUEST_GREETING", function() NS.Safe("quests offered", R.AtGiver, true) end)
   NS.On("QUEST_DETAIL", function()
     local id = GetQuestID and GetQuestID()
     if type(id) == "number" and id > 0 then

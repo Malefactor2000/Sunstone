@@ -26,6 +26,8 @@ local function Cfg() return NS.cdb.route end
 function X.On() return Cfg().run == true end
 local function Picks() local c = Cfg(); if type(c.picks) ~= "table" then c.picks = {} end return c.picks end
 local function Set(key) local c = Cfg(); if type(c[key]) ~= "table" then c[key] = {} end return c[key] end
+local function Guided() return X.On() and NS.LevelGuide ~= nil and NS.LevelGuide.Following() end
+X.Guided = Guided
 function X.Want(qid) return List(Cfg().wantPick)[qid] == true end
 function X.Never(qid) return List(Cfg().noPick)[qid] == true end
 
@@ -42,7 +44,8 @@ function X.List()
   for qid, on in pairs(List(Cfg().wantPick)) do if on then mine[#mine + 1] = qid end end
   table.sort(mine)
   for _, qid in ipairs(mine) do Add(qid) end
-  if X.On() then for _, qid in ipairs(Picks()) do if not X.Never(qid) then Add(qid) end end end
+  if Guided() then for _, qid in ipairs(NS.LevelGuide.Picks()) do Add(qid) end -- (the leveling guide's step instead of the run's own choice)
+  elseif X.On() then for _, qid in ipairs(Picks()) do if not X.Never(qid) then Add(qid) end end end
   return out
 end
 function X.Picked(qid)
@@ -52,6 +55,7 @@ end
 -- A quest in the log belongs to the run unless you switched it off (elite ones and far ones stay out until you switch them on)
 function X.InRun(qid)
   if not X.On() then return false end
+  if Guided() then return NS.LevelGuide.InStep(qid) end
   local t = Cfg().runLog
   return type(t) ~= "table" or t[qid] == true
 end
@@ -122,7 +126,7 @@ local function KillRate()
 end
 
 function X.Choose(afresh)
-  if not X.On() or X.Busy() then return end
+  if not X.On() or X.Busy() or Guided() then return end
   if not Fresh() then
     E.FindQuests(function(res)
       res.from = E.Here()
@@ -740,6 +744,7 @@ function X.SetOn(on)
     if not Cfg().enabled then R.Enable(true) else Changed() end
     X.Choose(true)
   else
+    if NS.LevelGuide then NS.LevelGuide.Off() end -- (nothing to follow it with)
     Changed()
   end
 end
@@ -794,7 +799,7 @@ end
 ---------------------------------------------------------------------------
 -- The page: the round on a map, and every stop
 ---------------------------------------------------------------------------
-X.ICON = { pickup = "Interface\\GossipFrame\\AvailableQuestIcon", turnin = "Interface\\GossipFrame\\ActiveQuestIcon", sell = I .. "INV_Misc_Coin_01", travel = I .. "INV_Misc_Map_01", corpse = I .. "INV_Misc_Bone_HumanSkull_01" }
+X.ICON = { pickup = "Interface\\GossipFrame\\AvailableQuestIcon", turnin = "Interface\\GossipFrame\\ActiveQuestIcon", sell = I .. "INV_Misc_Coin_01", travel = I .. "INV_Misc_Map_01", visit = I .. "INV_Misc_Book_09", corpse = I .. "INV_Misc_Bone_HumanSkull_01" }
 function X.StopIcon(s)
   local k = s.node.kind
   if X.ICON[k] then return X.ICON[k] end
@@ -823,7 +828,8 @@ function X.Page()
   local rows = {}
   local on, route = X.On(), Cfg().enabled
   rows[1] = { t = on and "Picking up quests: on" or "Picking up quests: off", tex = X.ICON.pickup, ring = on and "good" or "warn", actLabel = on and "On" or "Off", act = function() X.SetOn(not on) end,
-              d = on and "The route picks up, does and hands in the quests that pay best for the extra time, in one round with yours."
+              d = Guided() and "The route follows the leveling guide: this step's quests, picked up, done and handed in."
+                or on and "The route picks up, does and hands in the quests that pay best for the extra time, in one round with yours."
                 or "The route covers the quests in your log that you switched on, and any you switch on below." }
   if on then
     rows[#rows + 1] = { t = string.format("A round of about %d minutes", X.Length()), d = "How long one may get before no more quests are added (quick ones on the way still are).", tex = I .. "INV_Misc_PocketWatch_01", still = true,

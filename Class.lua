@@ -617,6 +617,170 @@ local function ClassQuestRows(token, rows)
 end
 Cl.ClassQuestRows = ClassQuestRows
 
+local I_SCROLL = "Interface\\Icons\\INV_Scroll_03"
+---------------------------------------------------------------------------
+-- Mages: Comprehension. Unread scrolls ("Scroll: KWYJIBO") drop for everyone; a mage's Comprehend Scroll turns one into
+-- a real scroll. Items, skills, levels and numbers: the game's own data. Which skill gives which scroll: players' guides
+-- (Method, Warcraft Tavern and wowforever.be agree); the server decides it, so the game's data can't say.
+---------------------------------------------------------------------------
+local COMPREHENSION = 3012 -- its skill line
+local UNREAD = { -- { skill needed, level of what they give, items }
+  { 1, 5, { { 211780, "KWYJIBO" }, { 211785, "CWAL" }, { 211786, "CHAP BALK WELLES" }, { 211787, "LOWER PING WHOMEVER" } } },
+  { 15, 16, { { 211784, "WUBBA WUBBA" }, { 211853, "VOCE WELL" }, { 211854, "OMIT KESA" }, { 211855, "STHENIC LUNATE" } } },
+  { 50, 25, { { 213543, "UPDOG" }, { 213544, "TOPAZ YORAK" }, { 213545, "PEATCHY ATTAX" }, { 213546, "SHOOBEEDOOP" }, { 213547, "THAW WORDS" } } },
+  { 175, 46, { { 281015, "DOST OREM" }, { 281016, "FORGOT HOOF THUD" }, { 281017, "KEEP CLEF FOCI" }, { 281018, "RARE SERVICHI RADAR" } } },
+}
+-- { item, name, level (0: none), weapon it goes on (nil: none), what it does, binds }
+local READ = {
+  [1] = {
+    { 274947, "Imbue Lesser Flame", 5, "staff", "Up to 4 more damage on Fire spells" },
+    { 275067, "Imbue Chillknife", 5, "dagger", "Your hits sometimes chill the enemy for 3 seconds: 25% slower on its feet, 15% slower attacks" },
+    { 275069, "Rat Familiar", 5, nil, "A rat keeps you company for an hour: 2 Intellect while it's out" },
+    { 213564, "Minor Evocation", 0, nil, "300 Mana over 4 seconds. Said: usable every 8 minutes" },
+    { 215257, "Comprehension", 0, nil, "15 more Comprehension for an hour: read one, then try scrolls you're just short of" },
+  },
+  [15] = {
+    { 277485, "Imbue Frost", 16, "staff", "Up to 8 more damage on Frost spells" },
+    { 277487, "Imbue Baleflame", 16, "staff", "Your spells' targets have 2 less Fire resistance" },
+    { 277486, "Imbue Striking", 16, "staff", "Your damaging spells sometimes send an Arcane Missile after them: about 24 damage" },
+    { 277488, "Imbue Iceknife", 16, "dagger", "Your hits sometimes freeze the enemy in place for 3 seconds" },
+    { 277489, "Imbue Spark", 16, "sword", "Getting hit in melee sometimes makes Fire Blast ready again" },
+    { 277483, "Frog Familiar", 16, nil, "A frog for an hour: 6 Intellect while it's out" },
+    { 217495, "Cryoblast", 16, nil, "Frost damage around where you aim: about 42 to 57 at level 16, up to about 115 to 130 from 25" },
+    { 277484, "Confuse Beast", 16, nil, "A beast does 15% less physical damage to you for 20 seconds", true },
+    { 277490, "Scroll of the Saber", 0, nil, "Used on the Blade of Silverlaine (Baron Silverlaine, Shadowfang Keep) it makes a better sword. Said to be rare", true },
+  },
+  [50] = {
+    { 277497, "Imbue Flame", 25, "staff", "Up to 12 more damage on Fire spells" },
+    { 277496, "Imbue Balefrost", 25, "staff", "Your spells' targets have 3 less Frost resistance" },
+    { 277494, "Imbue Accuracy", 25, "staff", "Your spells hit 0.5% more often" },
+    { 277495, "Imbue Quickening", 25, "staff", "Your damaging spells sometimes make your wand 20% faster for 10 seconds" },
+    { 277498, "Imbue Manablade", 25, "dagger", "Your melee hits sometimes give 40 Mana" },
+    { 277493, "Cat Familiar", 25, nil, "A cat for an hour: 12 Intellect while it's out" },
+    { 277492, "Khadgar's Unlocking", 25, nil, "Opens a lock that needs up to 125 Lockpicking" },
+    { 277491, "Rebuke Elemental", 25, nil, "An elemental takes 15% more damage from your spells for 20 seconds", true },
+    { 213548, "Liminal Passage", 0, nil, "Takes you to a party member, if you're both resting at an inn or in a city. One guide leaves it out" },
+    { 217496, "Scroll of the Blade", 0, nil, "Used on the Hypnotic Blade (Arcanist Doan, Scarlet Monastery) it makes a better sword. Said to be rare", true },
+  },
+  [175] = {
+    { 277500, "Imbue Greater Flame", 46, "staff", "Up to 20 more damage on Fire spells" },
+    { 277501, "Imbue Greater Frost", 46, "staff", "Up to 20 more damage on Frost spells" },
+    { 277502, "Imbue Precision", 46, "staff", "1% more chance for a critical strike" },
+    { 277499, "Greater Cryoblast", 46, nil, "Frost damage around where you aim: about 340 to 460 at level 46, up to about 450 to 570 from 55" },
+    { 277504, "Scroll of Wit", 0, nil, "Used on the Witchblade (Darkmaster Gandling, Scholomance) it makes a better weapon. Said to be rare", true },
+    { 277503, "Imbue Spellbreak", 46, nil, "In the game, but in none of the guides' lists. Its tooltip says what it does" },
+  },
+}
+local unread, read = {}, {} -- [item] = skill needed / its row
+for _, u in ipairs(UNREAD) do
+  for _, s in ipairs(u[3]) do unread[s[1]] = u[1] end
+  for _, r in ipairs(READ[u[1]]) do read[r[1]] = r end
+end
+Cl.UNREAD, Cl.READ = UNREAD, READ
+
+-- your Comprehension, if the game tells (nil when it doesn't)
+function Cl.Comprehension()
+  local fn = C_SkillInfo and C_SkillInfo.GetSkillLineInfoByID
+  if fn then
+    local ok, k = pcall(fn, COMPREHENSION)
+    if ok and type(k) == "table" and type(k.rank) == "number" and k.rank > 0 then
+      return k.rank + math.max(0, tonumber(k.modifier) or 0), k.maxRank -- (a Scroll of Comprehension adds 15 for an hour)
+    end
+  end
+  return (E.Skill("Comprehension"))
+end
+
+-- why a mage's scroll is worth keeping: for you, or for a mage of yours it can be mailed to (nil: not one, or no mage)
+function Cl.ScrollKeep(id)
+  local need, r = unread[id], read[id]
+  if not need and not (r and not r[6]) then return nil end
+  if Mine() == "MAGE" then
+    if not need then return nil end
+    local have = Cl.Comprehension()
+    if have and have < need then return string.format("Read it when your Comprehension is %d (now %d).", need, have) end
+    if (UnitLevel("player") or 1) < 6 then return "You can read it once you know Comprehend Scroll (level 6, mage trainer)." end
+    return string.format("Read it with Comprehend Scroll (Comprehension %d).", need)
+  end
+  local me, realm, side, best = UnitName("player"), GetRealmName(), UnitFactionGroup("player"), nil
+  for _, s in pairs(NS.db and NS.db.snapshots or {}) do
+    if type(s) == "table" and s.class == "MAGE" and type(s.name) == "string" and s.name ~= me and s.realm == realm and s.faction == side
+      and (not best or (s.level or 0) > (best.level or 0)) then best = s end
+  end
+  if not best then return nil end
+  return string.format(need and "For your mage %s, who can read it (Comprehension %d). It doesn't bind, so mail it." or "For your mage %s. It doesn't bind, so mail it.", best.name, need)
+end
+function Cl.IsScroll(id) return unread[id] and true or false end
+
+-- on a scroll's own page: what reading it can give, or what it does and what it's read from
+function Cl.ScrollItemRow(id)
+  local need, r = unread[id], read[id]
+  if need then
+    local names = {}
+    for _, x in ipairs(READ[need]) do names[#names + 1] = x[2] end
+    return { t = "What reading it can give", tex = I_SCROLL, page = Cl.ScrollsPage, d = "Mages only, Comprehension " .. need .. ". Said to give one of these: " .. table.concat(names, ", ") .. "." }
+  elseif r then
+    for _, u in ipairs(UNREAD) do
+      for _, x in ipairs(READ[u[1]]) do
+        if x == r then
+          return { t = "A mage's scroll", tex = I_SCROLL, page = Cl.ScrollsPage, d = r[5] .. "." .. (r[4] and ("  Goes on a " .. r[4] .. ".") or "") .. (r[1] ~= 277503 and ("  Said to come from reading the strange scrolls that need Comprehension " .. u[1] .. ".") or "") }
+        end
+      end
+    end
+  end
+end
+
+local WEAPON = { [10] = "staff", [15] = "dagger", [7] = "sword", [8] = "sword" }
+local function ScrollsPage()
+  local rows = {}
+  local mage, L = Mine() == "MAGE", UnitLevel("player") or 1
+  local have = mage and Cl.Comprehension()
+  local holding
+  if mage then
+    local mh = GetInventoryItemLink and GetInventoryItemLink("player", 16)
+    if mh then
+      local _, _, _, _, _, class, sub = NS.GetItemInfoInstant(mh)
+      holding = class == 2 and WEAPON[sub] or nil
+    end
+  end
+  rows[#rows + 1] = { t = "How it works", d = "The mage trainer teaches Comprehend Scroll at level 6. Cast it on the strange scrolls enemies drop: each one you read turns into a real scroll and gives 1 Comprehension, and which one you get is luck. If it goes wrong you're a sheep for 8 seconds, but you keep the scroll." }
+  if have then
+    local nxt
+    for _, u in ipairs(UNREAD) do if u[1] > have then nxt = u[1] break end end
+    rows[#rows + 1] = { t = "Your Comprehension: " .. have, d = nxt and ("The next scrolls open at " .. nxt .. ".") or "You can read every scroll there is." }
+  end
+  rows[#rows + 1] = { t = "Buying and mailing", d = "Unread scrolls drop for every class and don't bind, so your other characters can send you theirs, and others may sell them on the Auction House. Only mages can use them, read or unread." }
+  rows[#rows + 1] = { t = "Weapon scrolls", d = "An imbue lasts an hour and only goes on its own kind of weapon: a staff, a dagger or a sword. Not known yet: whether it can share a weapon with a wizard oil." }
+  rows[#rows + 1] = { t = "Study", d = "Another way to get scrolls, already read. No trainer has it: the first library book you hand in teaches it (Factions, Library Books). Said: it takes a Light Feather, works in a library of your side once an hour, and doesn't raise Comprehension." }
+  for _, u in ipairs(UNREAD) do
+    rows[#rows + 1] = { h = "Comprehension " .. u[1] .. (have and have >= u[1] and "  (you can read these)" or "") }
+    local names, mine = {}, {}
+    for _, s in ipairs(u[3]) do
+      names[#names + 1] = s[2]
+      local n = E.Have(s[1])
+      if n > 0 then
+        mine[#mine + 1] = { t = "Scroll: " .. s[2], i = s[1], ring = "good", d = n .. " in your bags" .. (have and (have >= u[1] and ": read it" or (": you need " .. u[1] .. " Comprehension")) or "") }
+      end
+    end
+    rows[#rows + 1] = { t = "Scrolls to read: " .. table.concat(names, ", ", 1, #names - 1) .. " and " .. names[#names], d = "Said to give one of these, by luck:" }
+    for _, r in ipairs(mine) do rows[#rows + 1] = r end
+    for _, r in ipairs(READ[u[1]]) do
+      local n, bits = E.Have(r[1]), {}
+      if r[4] then bits[1] = "On a " .. r[4] .. (holding == r[4] and " (you have one on)" or "") end
+      if r[3] > 0 then bits[#bits + 1] = "level " .. r[3] end
+      if n > 0 then bits[#bits + 1] = n .. " in your bags" end
+      if r[6] then bits[#bits + 1] = "binds to you" end
+      local tail = table.concat(bits, "  ·  "):gsub("^l", "L")
+      rows[#rows + 1] = { t = r[2], i = r[1], ring = n > 0 and "good" or nil, dim = mage and r[3] > L or nil, d = r[5] .. "." .. (tail ~= "" and ("  " .. tail) or "") }
+    end
+  end
+  return { title = "Comprehension scrolls", icon = I_SCROLL, rows = rows, sub = "Mages: what the strange scrolls turn into" }
+end
+Cl.ScrollsPage = ScrollsPage
+function Cl.ScrollsRow()
+  return { t = "Comprehension scrolls", tex = I_SCROLL, page = ScrollsPage, key = "mscrolls",
+           d = "What the strange scrolls enemies drop turn into: an hour of extra spell damage on your staff, a rat, frog or cat for Intellect, and more." }
+end
+
 local function OverPage(token, rows)
   local d = Data(token)
   for _, a in ipairs(d and d.about or {}) do rows[#rows + 1] = { t = a } end
@@ -624,6 +788,10 @@ local function OverPage(token, rows)
     rows[#rows + 1] = { h = "Tips" }
     rows[#rows + 1] = { t = "How pet skills work", tex = "Interface\\Icons\\Ability_Hunter_BeastTraining", page = NS.Pets.TrainingPage,
                         d = "Buying a skill from a pet trainer teaches it to you, not your pet: teach it with Beast Training in your spellbook. Others come from taming a beast that has them." }
+  end
+  if token == "MAGE" then
+    rows[#rows + 1] = { h = "Scrolls" }
+    rows[#rows + 1] = Cl.ScrollsRow()
   end
   rows[#rows + 1] = { h = "Roles" }
   for _, r in ipairs(d and d.rot or {}) do

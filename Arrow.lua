@@ -1,7 +1,7 @@
 -- Sunstone: its own arrow and waypoints. The arrow points along the trail (Trail.lua) when there is one, so it leads you
 -- round the hill instead of at it, and says how far is left to walk and about how long. It shows the quest route's next
 -- stop, or a place you picked (Go buttons, /sun go, /sun way), which comes first until you get there or right-click it.
--- "/sun arrow tomtom" hands the pointing to TomTom instead, for those who prefer theirs.
+-- "/sun arrow tomtom" (or path) hands the pointing to TomTom (or Shortest Path Forever) instead, for those who prefer theirs.
 -- Information only: it points. It never moves the character.
 
 local _, NS = ...
@@ -37,7 +37,7 @@ end
 
 function Ar.Mode()
   local mode = Ar.Opts().mode
-  if Ar.SPF() and (mode == "spf" or (mode ~= "tomtom" and not Ar.Opts().picked)) then return "spf" end -- (better at it: first choice when there)
+  if mode == "spf" and Ar.SPF() then return "spf" end -- (only when you chose it: another addon being there never takes the arrow over)
   return TomTom and mode == "tomtom" and "tomtom" or "own"
 end
 
@@ -515,7 +515,7 @@ NS.Command("arrow", "[on|off|lock|unlock|reset|tomtom|path|own] - the arrow (off
   end
 end)
 
-NS.Setting("The arrow", "Whose arrow", "Sunstone's own; or, when they're loaded, TomTom's, or Shortest Path Forever's (it plans and guides the whole way: Sunstone gives it each place).", function()
+NS.Setting("The arrow", "Whose arrow", "Sunstone's own, unless you pick another: TomTom's, or Shortest Path Forever's (Sunstone gives it each place), when they're loaded.", function()
   local m = Ar.Mode()
   return m == "tomtom" and "TomTom" or m == "spf" and "Shortest Path" or "Sunstone"
 end, function()
@@ -535,14 +535,9 @@ function Ar:Init()
     pinKey = "?"
     NS.Debounce("arrow", 2, Changed)
   end)
-  -- Shortest Path Forever just installed: it guides from now on, and chat says how to change that (once)
+  -- a journey we once gave Shortest Path Forever, which it takes up again after a reload: ended (its own ones aren't touched)
   C_Timer.After(8, function()
-    local o = Ar.Opts()
-    if Ar.SPF() and Ar.Mode() == "spf" and not o.picked and not o.spfHinted then
-      o.spfHinted = true
-      NS.Print("Shortest Path Forever is loaded, so it guides the way now: Sunstone gives it each stop and each place you pick. "
-        .. "/sun arrow own brings Sunstone's own arrow and trail back (Guide, Settings, Whose arrow).")
-    end
+    if Ar.SPF() and Ar.Mode() ~= "spf" then pcall(Ar.SPF().Cancel, "Sunstone") end
   end)
   -- /way too, unless TomTom already answers it
   C_Timer.After(3, function()

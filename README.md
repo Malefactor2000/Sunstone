@@ -29,7 +29,7 @@ so that there is a folder `AddOns\Sunstone` with `Sunstone.toc` in it. Restart t
 
 | | |
 |---|---|
-| Quests and route | XP runs (pick up, do and hand in, in one round), arrow, trail around the terrain, order by path, XP or rewards, search with chain maps, quest icons on the map |
+| Quests and route | leveling guide to 60, XP runs (pick up, do and hand in, in one round), arrow, trail around the terrain, order by path, XP or rewards, search with chain maps, quest icons on the map |
 | World map | one smooth map you zoom and drag, from the world to a camp, with your explored land, the route across zones, where you've been |
 | Character | 3D, every stat explained in numbers, spells against an enemy level, trying gear on |
 | Gear | upgrades for your class and goal, enchants, sets |

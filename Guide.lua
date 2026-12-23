@@ -115,7 +115,7 @@ local function SpellRow(s, L)
            d = "Level " .. s[1] .. (c and ("  ·  " .. (seen and "" or "about ") .. Money(c)) or "") }
 end
 
-local function TrainPage()
+function Gd.TrainPage()
   local t, rows, L = Gd.Training(), {}, Level()
   if #t.now > 0 then
     rows[1] = { t = string.format("%d to learn for %s%s", #t.now, t.seen and "" or "about ", Money(t.cost)), still = true,
@@ -129,6 +129,23 @@ local function TrainPage()
   if #t.soon > 0 then
     rows[#rows + 1] = { h = "At your next levels" }
     for _, s in ipairs(t.soon) do rows[#rows + 1] = SpellRow(s, L) end
+  end
+  -- spells no trainer has: the quest that gives each (a mage at 6 looked for Study at the trainer, 23 December 2026)
+  local quest = {}
+  for _, s in ipairs(E.Data().spells[Class() or ""] or {}) do
+    if s[7] ~= "" and s[7] ~= "class quest" and s[1] <= L and s[5] == 0 and not Known(s[2]) then
+      local r = { t = s[3], tex = SpellTex(s[2]), spell = s[2], still = true, d = "Level " .. s[1] .. "  ·  quest: " .. s[7] }
+      local lib = s[2] == 1302508 and NS.Factions2 and NS.Factions2.Librarian and NS.Factions2.Librarian()
+      if lib then
+        r.still, r.m, r.x, r.y = nil, lib[3], lib[4], lib[5]
+        r.d = string.format("Bring any library book to %s, %s: the quest Research Access opens and teaches it. The books: Factions, Library Books.", lib[1], lib[2])
+      end
+      quest[#quest + 1] = r
+    end
+  end
+  if #quest > 0 then
+    rows[#rows + 1] = { h = "From a quest, not a trainer" }
+    for _, r in ipairs(quest) do rows[#rows + 1] = r end
   end
   local name = UnitClass("player")
   if NS.Travel and NS.Travel.Search and type(name) == "string" then
@@ -251,7 +268,7 @@ function Gd.Now()
   local t = Gd.Training()
   if #t.now > 0 then
     rows[#rows + 1] = { t = string.format("Train %d new skill%s", #t.now, #t.now == 1 and "" or "s"), tex = I .. "INV_Misc_Book_09", key = "gnTrain", ring = Purse() >= t.cost and "good" or "warn",
-                        d = string.format("%s%s in all; you have %s", t.seen and "" or "About ", Money(t.cost), Money(Purse())), page = TrainPage }
+                        d = string.format("%s%s in all; you have %s", t.seen and "" or "About ", Money(t.cost), Money(Purse())), page = Gd.TrainPage }
   end
   -- talents
   local st = NS.Talents and NS.Talents.Status and NS.Talents.Status(nil)

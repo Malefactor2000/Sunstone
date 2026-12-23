@@ -156,6 +156,9 @@ local function Work(id, link, bound)
   end
   if NS.SoldWatch and NS.SoldWatch.Kept(id) then return Say("keep", "You marked it to keep.") end
   if TOOLS[id] then return Say("keep", "A tool you may need.") end
+  local scroll = NS.Class and NS.Class.ScrollKeep and NS.Class.ScrollKeep(id)
+  if scroll then return Say("keep", scroll) end
+  if NS.Class and NS.Class.IsScroll and NS.Class.IsScroll(id) then r.alt = "Only mages can read it: another player's mage may want it." end
   if S.Camp(id) then return Say("keep", "For campsites: see Guide, Forever's systems.") end
   -- quests
   local qs = S.Quests(id)

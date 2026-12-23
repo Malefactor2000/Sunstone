@@ -50,7 +50,7 @@ local jobs, sliceEnd = {}, 0
 E.SLICE_MS = 2
 local function NowMs() return debugprofilestop and debugprofilestop() or GetTime() * 1000 end
 function E.Yield()
-  if coroutine.running() and NowMs() > sliceEnd then coroutine.yield() end
+  if not E.hold and coroutine.running() and NowMs() > sliceEnd then coroutine.yield() end
 end
 function E.Busy(key) return jobs[key] ~= nil end
 function E.Job(key, fn, done)
@@ -189,6 +189,7 @@ end
 E.SpawnPoints = SpawnPoints
 
 local pointCache = {}
+function E.ForgetPoints() pointCache = {} end -- (after a job that looked at everything)
 function E.Points(kind, id) -- kind "Npc" or "Object": every known spawn
   local key = kind .. id
   if pointCache[key] then return pointCache[key] end
@@ -420,7 +421,15 @@ function E.QuestName(qid)
   return type(n) == "string" and n or ("quest " .. tostring(qid))
 end
 function E.QuestLevel(qid) return tonumber(QuestField(qid, "questLevel", 2)) or 0 end
-function E.QuestReq(qid) return tonumber(QuestField(qid, "requiredLevel", 3)) or 0 end
+-- (its giver didn't offer it to you at this level, whatever the data says: QuestRec.lua. Then it's the next level's.)
+function E.NotYet(qid)
+  local at = NS.cdb and type(NS.cdb.notyet) == "table" and NS.cdb.notyet[qid]
+  return type(at) == "number" and at >= (UnitLevel("player") or 1) and at or nil
+end
+function E.QuestReq(qid)
+  local req, at = tonumber(QuestField(qid, "requiredLevel", 3)) or 0, E.NotYet(qid)
+  return at and math.max(req, at + 1) or req
+end
 
 -- quests that aren't there for you: hidden by Questie, or a holiday's while it isn't on
 local corrections, events
@@ -1458,7 +1467,7 @@ function E.FindQuests(done)
       if not tbl[qid] and not log2[qid] then
         local req = Q("Quest", qid, "requiredLevel")
         local ql = Q("Quest", qid, "questLevel")
-        if type(req) == "number" and req <= L and type(ql) == "number" and ql > 0 and ql <= L + 3 and ql >= L - 4 then unknown[#unknown + 1] = qid end
+        if type(req) == "number" and E.QuestReq(qid) <= L and type(ql) == "number" and ql > 0 and ql <= L + 3 and ql >= L - 4 then unknown[#unknown + 1] = qid end
       end
     end
     local other = {}

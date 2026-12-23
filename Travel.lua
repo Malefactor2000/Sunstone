@@ -370,6 +370,8 @@ local function Build()
   return graph
 end
 
+T.Graph, T.Canon = Build, Canon -- (the leveling guide's own searches: Leveling.lua)
+
 -- walking inside one zone, as a list of edges from p to every node in its zone
 local function Walks(p, list)
   local out = {}
@@ -922,6 +924,16 @@ function T.HearthFor(target, walkSecs)
   return { inn = inn, bind = bind, secs = secs }
 end
 
+function T.All(code) -- every one your side can use (the leveling guide's trainers)
+  local out = {}
+  for _, n in ipairs(Load().npcs) do
+    if n.code == code and Friendly(n.side) then
+      local wx, wy, inst = World(n.m, n.x, n.y)
+      if wx then out[#out + 1] = { m = n.m, x = n.x / 100, y = n.y / 100, wx = wx, wy = wy, inst = inst, name = n.name } end
+    end
+  end
+  return out
+end
 function T.Nearest(code, label)
   local here = Here()
   local list = {}

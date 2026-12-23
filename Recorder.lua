@@ -143,6 +143,7 @@ local function Tick(kind)
   if clock.kind == kind and clock.at and now - clock.at <= GAP then
     local b = Bucket(kind)
     if b then b.t = b.t + (now - clock.at) end
+    if kind == "solo" and NS.LevelGuide then NS.LevelGuide.Paced(now - clock.at, 0) end -- (this character's own pace)
     active = active + (now - clock.at)
   end
   clock.kind, clock.at = kind, now
@@ -301,6 +302,7 @@ function Rec.Kill(guid)
   local side = Side(m, grouped)
   side.k = side.k + 1
   Add(kind, "k", 1)
+  if kind == "solo" and NS.LevelGuide then NS.LevelGuide.Paced(0, 1) end
   Tick(kind)
   if NS.QuestRec and NS.QuestRec.Killed then NS.QuestRec.Killed(npc) end
   local s = seen[guid]

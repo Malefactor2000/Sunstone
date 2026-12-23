@@ -525,9 +525,30 @@ local function NextStep(steps)
 end
 
 -- a word on how, for a quest that needs it (CampData's tips), or nil
+-- Givers you can't see from where the map puts them (a player stood under the tower with no mark in sight, 23 December 2026):
+-- { a few words for the arrow, the whole of it }
+QF.SPOT = {
+  [99144] = { "top of the tower", "Inside the tower at Crusader's Outpost, all the way up the stairs. His mark can't be seen from the ground." },
+}
+QF.TIPS = {
+  [99144] = "Clear the tower and the road east toward Brill before you talk to him: Scarlets and farmhands come at him from far off, and he joins fights by himself. "
+    .. "He goes on alone at the end; then tell Shari Stilwell in Brill.",
+}
 function QF.Tip(qid)
   local c = Camp()
-  return c and type(c.tips) == "table" and c.tips[qid] or nil
+  return QF.TIPS[qid] or c and type(c.tips) == "table" and c.tips[qid] or nil
+end
+-- An escort: its giver walks off with whoever took it, so the spot can be empty
+function QF.Escort(qid)
+  local te = E.Q("Quest", qid, "triggerEnd")
+  local s = type(te) == "table" and type(te[1]) == "string" and te[1]:lower() or ""
+  return QF.SPOT[qid] ~= nil and QF.TIPS[qid] ~= nil or s:find("escort", 1, true) ~= nil or s:find("^help .+ escape") ~= nil or s:find("^lead .+ safely") ~= nil
+end
+function QF.Where(qid) -- the short words, and all of them
+  local s = QF.SPOT[qid]
+  local d = s and s[2] or nil
+  if QF.Escort(qid) then d = (d and d .. " " or "") .. "It's an escort: if nobody's there, someone else may be out with them. Wait a few minutes for them to come back." end
+  return s and s[1] or nil, d
 end
 
 function QF.Page(qid)
@@ -589,7 +610,11 @@ function QF.Page(qid)
   end
   rows[#rows + 1] = first
   if drawn then rows[#rows + 1] = { zmap = spec } end
-  if camp and camp.tips[nxt] and state ~= "done" then rows[#rows + 1] = { t = "How", d = camp.tips[nxt], still = true } end
+  if state ~= "done" then
+    local _, where = QF.Where(nxt)
+    if where and not E.Log()[nxt] then rows[#rows + 1] = { t = "Finding them", d = where, still = true } end
+    if QF.Tip(nxt) then rows[#rows + 1] = { t = "How", d = QF.Tip(nxt), still = true } end
+  end
 
   -- 2. facts
   local bits = {}
@@ -614,7 +639,7 @@ function QF.Page(qid)
       local line = (pl.who and ((pl.item and "Starts from " or "From ") .. pl.who) or "Start not recorded") .. (pl.p and (", " .. E.Where(pl.p)) or "")
       rows[#rows + 1] = E.At({ t = string.format("%d. %s", k, Title(s)), d = line .. "  ·  " .. Words(st, w), dim = st == "done" or nil, hot = s == nxt and st ~= "done" or nil, tex = NOTE,
                                page = s ~= qid and function() return QF.Page(s) end or nil, still = s == qid or nil }, st ~= "done" and pl.p or nil)
-      if camp and camp.tips[s] and s ~= nxt and st ~= "done" then rows[#rows + 1] = { t = "How", d = camp.tips[s], still = true, dim = true } end
+      if QF.Tip(s) and s ~= nxt and st ~= "done" then rows[#rows + 1] = { t = "How", d = QF.Tip(s), still = true, dim = true } end
     end
   end
 

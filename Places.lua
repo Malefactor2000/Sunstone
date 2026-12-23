@@ -265,6 +265,13 @@ local function BuildAll()
     local ok, rows = pcall(NS.Class.Rows)
     for _, r in ipairs(ok and rows or {}) do if r.page and type(r.t) == "string" then Add("class", (r.t:gsub("%s+%(you%)", "")), { row = r }) end end
   end
+  if NS.Class and NS.Class.ScrollsRow then -- the mages' scrolls: the page, and each one by name
+    Add("class", "Comprehension scrolls (Mage)", { row = NS.Class.ScrollsRow(), also = "comprehend scroll imbue familiar study strange scroll" })
+    for _, u in ipairs(NS.Class.UNREAD) do
+      for _, s in ipairs(u[3]) do Add("item", "Scroll: " .. s[2], { id = s[1] }) end
+      for _, r in ipairs(NS.Class.READ[u[1]]) do Add("item", r[2]:find("^Scroll") and r[2] or ("Scroll of " .. r[2]), { id = r[1] }) end
+    end
+  end
   for _, p in ipairs(List(NS.Professions and NS.Professions.LIST)) do Add("prof", p[1], { info = p }) end
   for _, b in ipairs(List(D.books)) do Add("book", b[3], { id = b[1], m = b[4], x = b[5], y = b[6], d = b[7] }) end
   local mode = NS.cdb.guideMode
@@ -461,6 +468,8 @@ end
 ---------------------------------------------------------------------------
 function Pl.ItemExtra(id)
   local rows = {}
+  local scroll = NS.Class and NS.Class.ScrollItemRow and NS.Class.ScrollItemRow(id)
+  if scroll then rows[#rows + 1] = scroll end
   local function Head(h) rows[#rows + 1] = { h = h } end
   -- quests that give it (Forever's own too)
   local QF = NS.QuestFind

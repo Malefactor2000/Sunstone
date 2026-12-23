@@ -21,6 +21,7 @@ local function Professions()
     name = name:lower()
     if TRADES[name] and not seen[name] then seen[name] = true; out[#out + 1] = name end
   end
+  for _, s in ipairs(NS.Snapshot and NS.Snapshot.Skills and NS.Snapshot.Skills() or {}) do add(s.name) end
   if type(GetNumSkillLines) == "function" and type(GetSkillLineInfo) == "function" then
     local ok, n = pcall(GetNumSkillLines)
     for i = 1, (ok and tonumber(n)) or 0 do

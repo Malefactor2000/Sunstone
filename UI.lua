@@ -261,7 +261,9 @@ local function RouteRows()
                 d = X.Busy() and "Looking for quests around here..." or NS.cdb.route.enabled and X.Short() or "Pick up, do and hand in quests in one round" }
     local drop = X.DropRow and X.DropRow() -- quests in your log that aren't worth the time
     if drop then rows[#rows + 1] = drop end
-    local hub = X.HubRow and X.HubRow() -- where to go when the quests around you run out
+    local lg = NS.LevelGuide and NS.LevelGuide.Row() -- the plan to 60
+    if lg then table.insert(rows, 1, lg) end
+    local hub = not X.Guided() and X.HubRow and X.HubRow() -- where to go when the quests around you run out
     if hub then rows[#rows + 1] = hub end
   end
   if NS.Party and NS.Party.On() then
@@ -338,6 +340,10 @@ local function RouteRows()
     local q = s.node.quest
     local tip = type(q) == "table" and q.id and s.node.kind ~= "pickup" and NS.QuestFind and NS.QuestFind.Tip and NS.QuestFind.Tip(q.id)
     if tip then d = d .. "\nHow: " .. tip end
+    if s.node.kind == "pickup" and type(q) == "table" and q.id and NS.QuestFind and NS.QuestFind.Where then
+      local _, where = NS.QuestFind.Where(q.id)
+      if where then d = d .. "\nFinding them: " .. where end
+    end
     if s.node.kind == "travel" and s.node.how then d = d .. "\nHow: " .. s.node.how end
     if NS.Arrow and NS.Arrow.manual then
       d = d .. "\nThe arrow is pointing at a place you chose (" .. (NS.Arrow.manual.title or "?") .. "): Re-plan, or a right-click on the arrow, points it back at the route."
@@ -403,7 +409,7 @@ end
 function W.Go(row)
   if not row or not row.m then return end
   if NS.MapView then NS.MapView.trip = nil end
-  NS.Arrow.Go(row.m, row.x, row.y, row.t)
+  NS.Arrow.Go(row.m, row.x, row.y, type(row.go) == "string" and row.go or row.t)
 end
 
 function W.AddSet(tab)

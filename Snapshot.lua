@@ -63,12 +63,34 @@ local function Bags()
   return out
 end
 
+local NOT_SKILLS = { [7] = true, [8] = true, [10] = true, [12] = true } -- the game's headings: class skills, armor, languages, not shown
+-- swords, axes, bows, guns, maces, two-handed swords, defense, staves, two-handed maces, unarmed, two-handed axes, daggers,
+-- thrown, crossbows, wands, polearms, fist weapons
+local WEAPONS = { 43, 44, 45, 46, 54, 55, 95, 136, 160, 162, 172, 173, 176, 226, 228, 229, 473 }
 local function Skills()
   local out, seen = {}, {}
   local function add(name, rank, maxRank)
     if type(name) == "string" and name ~= "" and type(rank) == "number" and not seen[name] then
       seen[name] = true
       out[#out + 1] = { name = name, rank = rank, max = maxRank }
+    end
+  end
+  -- Forever's own skill list (the character window's Skills tab; seen 23 December 2026: the old calls come back empty there).
+  -- Not class skills, armor or languages. A folded heading hides its skills, so the weapon ones are asked for by number too.
+  local SI = C_SkillInfo
+  if type(SI) == "table" and SI.GetNumSkillLines and SI.GetSkillLineInfo then
+    local ok, n = pcall(SI.GetNumSkillLines)
+    for i = 1, (ok and tonumber(n)) or 0 do
+      local ok2, k = pcall(SI.GetSkillLineInfo, i)
+      if ok2 and type(k) == "table" and not k.isHeader and (k.rank or 0) > 0 and (k.parentSkillLineID or 0) == 0 and not NOT_SKILLS[k.skillLineCategoryID or 0] then
+        add(k.name, k.rank, k.maxRank)
+      end
+    end
+    if SI.GetSkillLineInfoByID then
+      for _, id in ipairs(WEAPONS) do
+        local ok2, k = pcall(SI.GetSkillLineInfoByID, id)
+        if ok2 and type(k) == "table" and type(k.rank) == "number" and k.rank > 0 then add(k.name, k.rank, k.maxRank) end
+      end
     end
   end
   -- the old skill list (weapon skills too)
@@ -194,6 +216,7 @@ function S.Build()
   end
   s.markers = #(NS.cdb.markers or {})
   s.skills = Skills()
+  s.comprehension = s.class == "MAGE" and NS.Class and NS.Class.Comprehension and NS.Class.Comprehension() or nil -- (reading scrolls: not in the skill list)
   s.gear = Gear()
   s.bags = Bags()
   s.quests = Quests()
@@ -284,6 +307,8 @@ function S.Merge(s, old, live)
     -- (a 0 that was read in play is a real 0: nothing older replaces it)
     if (s[f] == nil or s[f] == 0) and type(old[f]) == "number" and old[f] > 0 and not (live and live[f]) then s[f] = old[f] end
   end
+  -- (the level reads as an old one at logout: a new mage at 6 was saved as 2, 23 December 2026. It never drops while you play.)
+  if live and type(live.level) == "number" and live.level > (s.level or 0) then s.level = live.level end
   if (s.zone == nil or s.zone == "") and old.zone then s.zone, s.subzone = old.zone, old.subzone end
   return s
 end
@@ -304,7 +329,7 @@ end
 -- What the logout can't read any more, read while you play: until 2.8.4 a logout kept the gear, bags, skills and money of the last
 -- /sun sync, however old (a hunter's saved gear was three levels behind).
 function S.Keep()
-  local k = { gear = Gear(), bags = Bags(), skills = Skills(), rep = S.Reputation(), pvp = S.PvP(), completedQuests = S.Completed(),
+  local k = { level = UnitLevel("player"), gear = Gear(), bags = Bags(), skills = Skills(), rep = S.Reputation(), pvp = S.PvP(), completedQuests = S.Completed(),
               money = GetMoney(), xp = UnitXP("player"), xpMax = UnitXPMax("player"),
               restedXP = GetXPExhaustion and GetXPExhaustion() or 0, favor = Favor() }
   local ranks, spent = NS.Talents.Read()

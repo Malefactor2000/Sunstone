@@ -1,5 +1,21 @@
 # Changelog
 
+## 2.9.0
+
+- New: the Leveling guide (XP & Route tab, or /sun guide). It works out the fastest way to 60 from where you are, over every zone and city your side can reach, not just the one you're in: which quests, where and in what order, by their XP and gold against the walking, the kills and the luck a drop needs. Quick quests without killing come first where they pay, class quests for a spell or pet (demons, forms, stances, taming, totems) come as soon as they open, trainer visits are planned in, and each dungeon near your way gets its quests collected and one run around the right level.
+- The guide's Follow switch hands each step to the route: the arrow leads you to where that step's quests are picked up, done and handed in, to the trainer or the dungeon's door, and on to the next step when you're through. You do the playing, as always. Skip a step or switch off any quest and the plan goes on without it. Dungeons can be left out. Best zones by level compares the zones at your level and at 40, 45, 50 and 55.
+- The guide's times are estimates for one player alone with ordinary gear, and they settle to your own pace as you play. It's new and big: if a step looks wrong, please say which one and your level.
+- The arrow stays Sunstone's own. With Shortest Path Forever loaded, it used to take over the arrow and the trail without being asked, even with "Whose arrow" set to Sunstone. Now another addon points the way only if you pick it (Guide, Settings, Whose arrow, or /sun arrow path).
+- Without Questie: Sunstone's own quest list grew by over 200 quests, most of them Forever's own: the Craftsman's Writs it has met, quests that start from an item you loot (Crest of Lordaeron, Shipping Label, Ripped Missive and more), Camping 101, Open the Maw and others. Names, levels and goals come from the game itself. With Questie on, nothing changes: Questie's list is used, as before.
+- Escort quests: the next stop and the quest's page now say the giver may be out with another player. Seeking Refuge (Tirisfal Glades) says where Bareth Dawnstone is, at the top of the tower, where his mark can't be seen from the ground.
+- When you talk to a quest giver who doesn't have a quest Sunstone sent you for, Sunstone now takes it off your route and looks again at your next level. (Sticks and Bones in Brill was one: the data opens it earlier than the game does.)
+- Mages: a Comprehension scrolls page (Class tab, Mage). Which strange scrolls need which Comprehension, what reading them can give, what each one does, which weapon it goes on and from which level. Which scrolls give what is from players' guides and marked so; the numbers are the game's own.
+- A strange scroll ("Scroll: KWYJIBO" and the like) in any character's bags now says to keep it for your mage, by name, instead of selling it for 15 copper.
+- Fixed: Sunstone couldn't see your weapon skills or Comprehension in Forever, because the game moved its Skills tab to new calls. It uses those now. A player's find.
+- Fixed: a character's saved level could be an old one after you logged out or reloaded.
+- Mages: Study was listed as a trainer spell. No trainer has it: bring any library book to the librarian in the Undercity or Stormwind, and the quest Research Access teaches it. The training page now has a part for spells that come from a quest.
+- Fixed, without Questie: quests with "Test" in their name were missing (Test of Lore, The Test of Righteousness, The Testament of Rexxar and 20 more).
+
 ## 2.8.4
 - Fixed: logging out saved an old copy of your gear, bags, professions and money (from your last /sun sync), so the desktop app could talk about a weapon you had already replaced. It now saves what you really have.
 - Search: type "arrows", "ammo", "bullets", "throwing knives" or "quiver" and the nearest vendors of your side who sell them come first, with the best you can use at your level, how far it is, the way there, and what's next and at which level. "Where can I buy arrows" works too. "Ammo" goes by the weapon you have on: arrows for a bow or crossbow, bullets for a gun. Who sells what comes from Questie's data and from the vendors your own characters have opened.

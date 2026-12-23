@@ -18,7 +18,8 @@ The route's ground (NavData, LayerData, LinkData: slopes, water, floors, doors, 
 buildings and models (facts only; none of the game's art is shipped). Which outdoor spots matter: where creatures stand, CMaNGOS classic-db.
 Campsites: facts from guides for Forever (Warcraft Tavern, wow-professions.com, Method, Gfinity, the Warcraft Wiki), in our own words.
 SimGear Forever: stat weights (GPL-3.0). ProfessionDB: recipes (MIT).
-Through OneForAll: the zone crossings of the travel data come from Carbonite (Carbon Based Creations, LLC and the Carbonite community; GPL-3.0), and a few recipe sources from ForeverDB (GPL-3.0). Stratholme's service gate: QuestieDB Forever's dungeon entrances.
+Through OneForAll: the zone crossings of the travel data come from Carbonite (Carbon Based Creations, LLC and the Carbonite community; GPL-3.0), and a few recipe sources from ForeverDB (GPL-3.0). Stratholme's service gate: QuestieDB Forever's dungeon entrances. Forever's own quests (who gives them and where, what comes before) and the creatures that drop their items: QuestieDB Forever (GPL-3.0), as OneForAll ships them.
+The game itself: names, levels, goals and rewards of Forever's quests, from what the server told the author's own client, and which items start one.
 
 Forever Simple World Map 0.30.2 by Tarolg (CurseForge project 1728535): how the rooms of the dungeon maps are laid out (which of the game's
 own minimap pictures goes where, boss and entrance spots). The pictures themselves belong to the game and are not part of this addon.

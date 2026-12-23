@@ -540,6 +540,7 @@ local function SpawnPoints(spawns, out)
 end
 
 local entityCache = {}
+function R.ForgetPlaces() entityCache = {} end
 local function EntityPoints(kind, id)
   local key = kind .. ":" .. tostring(id)
   if entityCache[key] then return entityCache[key] end
@@ -764,6 +765,7 @@ R.Finished = Finished
 local function OnRoute(q)
   local ev = EventFocus()
   if ev then return ev.has[q.id] == true and not q.failed end
+  if NS.LevelGuide and NS.LevelGuide.Holds(q.id) then return false end -- (the leveling guide does it on a later step)
   return Included(q.id) or (Finished(q) and not SwitchedOff(q.id))
     or (NS.XPRun ~= nil and NS.XPRun.InRun(q.id) and not SwitchedOff(q.id) and not q.failed)
 end
@@ -783,6 +785,7 @@ function R.Toggle(qid)
   NS.cdb.route.include = type(NS.cdb.route.include) == "table" and NS.cdb.route.include or {}
   NS.cdb.route.off = type(NS.cdb.route.off) == "table" and NS.cdb.route.off or {}
   local on = R.Excluded(qid)
+  if NS.LevelGuide then NS.LevelGuide.Free(qid, on) end
   NS.cdb.route.include[qid], NS.cdb.route.off[qid] = on or nil, not on or nil
   Changed()
 end
@@ -1303,6 +1306,7 @@ function R.BuildNodes(here)
     if C_QuestLog.IsQuestFlaggedCompleted and C_QuestLog.IsQuestFlaggedCompleted(qid) then return end
     if NS.Engine and NS.Engine.Past and NS.Engine.Past(qid) then return end -- (another version, or the next quest, already taken)
     if NS.Engine and NS.Engine.Hidden and NS.Engine.Hidden(qid) then return end -- (an event's that isn't on: nobody is there to give it)
+    if NS.Engine and NS.Engine.NotYet and NS.Engine.NotYet(qid) then return end -- (you asked its giver, who hasn't got it for you at this level)
     seen[qid] = true
     more[#more + 1] = qid
   end
@@ -1311,7 +1315,20 @@ function R.BuildNodes(here)
   for _, qid in ipairs(NS.XPRun and NS.XPRun.List() or {}) do Want(qid) end
   for _, qid in ipairs(more) do
     if #nodes > R.MOST then break end
-    R.QuestNodes(qid, here, nodes, elsewhere, unknown, free)
+    if NS.LevelGuide and NS.LevelGuide.PickOnly(qid) then
+      local nd = PickupNode(qid, here, elsewhere, unknown)
+      if nd then nodes[#nodes + 1] = nd end
+    else R.QuestNodes(qid, here, nodes, elsewhere, unknown, free) end
+  end
+  if NS.LevelGuide and not R.skipped.guide then -- the leveling guide's trainer, or a dungeon's door once its quests are picked up
+    local p, label, title, last = NS.LevelGuide.Stop()
+    if p and p.wx then
+      local cands, deps = Candidates({ p }, here), {}
+      if last then for i, nd in ipairs(nodes) do if nd.kind ~= "sell" then deps[#deps + 1] = i end end end
+      if #cands > 0 then
+        nodes[#nodes + 1] = { kind = "visit", quest = { title = title }, label = label, cands = cands, key = "guide", deps = deps, ready = #deps == 0, work = 40, hold = 0.2 }
+      else Away(elsewhere, unknown, { p }, title, label) end
+    end
   end
   local tn = TravelNode(nodes, elsewhere)
   if tn then nodes[#nodes + 1] = tn end
@@ -1405,6 +1422,8 @@ local function SetArrow()
   if R.ghost and s.key ~= "corpse" then ClearArrow(); R.hop, R.target = nil, nil; if NS.Arrow then NS.Arrow.Hold(true) end return end
   local title = (s.node.kind == "turnin" and "Turn in: " .. (s.node.quest.title or "?"))
     or (s.node.kind == "pickup" and "Pick up: " .. (s.node.quest.title or "?")) or s.node.label
+  local up = s.node.kind == "pickup" and NS.QuestFind and NS.QuestFind.SPOT and NS.QuestFind.SPOT[s.node.quest.id]
+  if up then title = title .. " (" .. up[1] .. ")" end
   local hop = Hop(s)
   R.hop = hop
   local m, x, y = s.m, s.x, s.y
@@ -1642,7 +1661,9 @@ function R.Compute(force)
   if #order == 0 and not FocusID() and not R.status then
     local any = false
     for _, q in ipairs(QuestLog()) do if OnRoute(q) then any = true; break end end
-    if not any then
+    local guide = NS.LevelGuide and NS.LevelGuide.Status()
+    if guide then R.status = guide
+    elseif not any then
       R.status = "No quests are switched On yet: pick them on the Quests tab (All on puts every quest on the route)."
     end
   end
