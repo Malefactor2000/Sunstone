@@ -49,7 +49,7 @@ local function Straight(a, b) return D(a, b) / RUN end
 -- share = its XP as a share of your level, ql = the quest's level, w = extra weight on getting here early }
 ---------------------------------------------------------------------------
 local function Setup(start, nodes, opts)
-  local ctx = { nodes = nodes, start = start, travel = opts and opts.travel or Straight, level = opts and opts.level, n = #nodes }
+  local ctx = { nodes = nodes, start = start, travel = opts and opts.travel or Straight, level = opts and opts.level, n = #nodes, detour = opts and opts.detour, hard = opts and opts.hard or Solver.HARD }
   local ids, spots = {}, { [0] = start }
   local K = 0
   for i, nd in ipairs(nodes) do
@@ -68,7 +68,9 @@ local function Setup(start, nodes, opts)
   for i, nd in ipairs(nodes) do
     local deps = nd.deps or {}
     ctx.ndeps[i] = #deps
-    local handin = nd.ready or #deps > 0 or nd.kind == "turnin"
+    -- (only what's finished costs anything to carry: a quest picked up and not done yet waits for its objective like any other. Charging for
+    -- those too made the route do quests one at a time, back to the giver after each)
+    local handin = nd.ready or nd.kind == "turnin" or (#deps > 0 and nd.kind ~= "obj" and nd.kind ~= "pickup")
     ctx.hold[i] = handin and (nd.hold or Solver.HOLD) or 0
     ctx.early[i] = (nd.w or 0) + (nd.early or 0)
     ctx.E0 = ctx.E0 + ctx.early[i]
@@ -107,7 +109,7 @@ local function Evaluate(ctx, order, cand, bound)
     local dt = (prev == id) and 0 or M[prev * K + id] or T(ctx, prev, id)
     local nd = nodes[i]
     local work = nd.work or 0
-    if work > 0 and L and nd.ql and nd.ql > L + acc then work = work * (1 + Solver.HARD * min(5, nd.ql - L - acc)) end
+    if work > 0 and L and nd.ql and nd.ql > L + acc then work = work * (1 + ctx.hard * min(5, nd.ql - L - acc)) end
     cost = cost + (dt + work) * (1 + H + E)
     if bound and cost >= bound then return cost end
     prev = id
@@ -401,6 +403,7 @@ function Solver.PullReady(ctx, order, cand)
           if not bd or dd < bd then bc, bd = c, dd end
         end
         local limit = ctx.nodes[i].ready and max(Solver.SMALL_DETOUR, min(120, Solver.DETOUR_SHARE * leg)) or Solver.SMALL_DETOUR / 2
+        if ctx.detour then limit = min(limit, ctx.detour) end
         if bd and bd <= limit then
           table.remove(order, k)
           cand[i] = bc
@@ -982,6 +985,10 @@ local function Work(o, e, qid, idx)
 end
 
 local HANDIN = 8 -- seconds at whoever takes the quest
+-- The leveling guide and the XP run: the whole round in the least time. Everything a place has is picked up, the area done, and it's all
+-- handed in together; an earlier hand-in isn't worth a walk of its own (only enough to settle a tie, and to empty bags that are nearly full).
+R.CARRY, R.PICKFIRST, R.PASSING, R.HARDER = 0.002, 0.01, 8, 0.1 -- (HARDER: a level above you, as the leveling guide counts it)
+function R.Rounds() return NS.XPRun ~= nil and NS.XPRun.On ~= nil and NS.XPRun.On() and FocusID() == nil and EventFocus() == nil end
 local function Values(q, lists, node, free)
   local xpMax = UnitXPMax and UnitXPMax("player") or 0
   local xp = QuestXP(q)
@@ -990,8 +997,11 @@ local function Values(q, lists, node, free)
   node.slots = Finished(q) and QuestSlots(q, lists) or 0
   local mode = R.Optimize()
   local xpw = (mode == "rewards" and 0.5 or mode == "xp" and 2.5 or 1) * Solver.XPW
-  node.hold = Solver.HOLD + xpw * share + SlotPrice(free) * math.max(node.slots, Finished(q) and 0 or 1)
-  node.early = 0.15 * share
+  if R.Rounds() then node.hold = R.CARRY + (free and free <= 3 and 0.03 * node.slots or 0)
+  else
+    node.hold = Solver.HOLD + xpw * share + SlotPrice(free) * math.max(node.slots, Finished(q) and 0 or 1)
+    node.early = 0.15 * share
+  end
   node.work = HANDIN
 end
 
@@ -1108,6 +1118,32 @@ local function Wanted(qid) -- how many of each thing it wants: own data (Questie
   end
   return out
 end
+-- the quests of this round (or your log) that have to be handed in before this one is offered
+function R.Leads(has) -- { [quest] = the one of these that sends you to it }: taken first, it closes that one (Speak with Anastasia, then her Balnir Farmstead)
+  local out = {}
+  for id in pairs(has) do
+    local n = QDB.Get(id, "nextQuestInChain")
+    if type(n) == "number" and n > 0 and n ~= id and (not out[n] or id < out[n]) then out[n] = id end
+  end
+  return out
+end
+function R.Before(qid, has, leads)
+  local out = {}
+  local lead = leads and leads[qid]
+  if lead and not (C_QuestLog.IsQuestFlaggedCompleted and C_QuestLog.IsQuestFlaggedCompleted(lead)) then out[1] = lead end
+  local function Over(id) return C_QuestLog.IsQuestFlaggedCompleted and C_QuestLog.IsQuestFlaggedCompleted(id) end
+  local all, one = QDB.Get(qid, "preQuestGroup"), QDB.Get(qid, "preQuestSingle")
+  for _, p in pairs(type(all) == "table" and all or {}) do if type(p) == "number" and has[p] and p ~= lead and not Over(p) then out[#out + 1] = p end end
+  local first
+  for _, p in pairs(type(one) == "table" and one or {}) do -- (any one of these does)
+    if type(p) == "number" then
+      if Over(p) then return out end
+      if has[p] and (not first or p < first) then first = p end
+    end
+  end
+  if first and first ~= lead then out[#out + 1] = first end
+  return out
+end
 local USUAL = { npc = 8, object = 5, item = 6 }
 function R.QuestNodes(qid, here, nodes, elsewhere, unknown, free)
   local pick = PickupNode(qid, here, elsewhere, unknown)
@@ -1115,6 +1151,7 @@ function R.QuestNodes(qid, here, nodes, elsewhere, unknown, free)
   local E = NS.Engine
   local q = { id = qid, title = pick.quest.title, level = E and E.QuestLevel(qid) or 0, objectives = {}, notYet = true }
   pick.quest, pick.work = q, 8
+  if R.Rounds() then pick.early = R.PICKFIRST end
   nodes[#nodes + 1] = pick
   local first = #nodes
   local lists, want = DbObjectives(qid), Wanted(qid)
@@ -1139,10 +1176,11 @@ function R.QuestNodes(qid, here, nodes, elsewhere, unknown, free)
       if not seen[same] then
         seen[same] = true
         local ek = e.kind == "npc" and "npc" or e.kind
-        local n = want[ek] and want[ek][id] or (e.deed and 1) or USUAL[ek] or 1
+        local pts = EntryPoints(e)
+        local n = want[ek] and want[ek][id] or (e.deed and 1) or (#pts == 1 and 1) or USUAL[ek] or 1 -- (just one of them in the world: one is what it wants)
         if kind == "monster" and e.alt and e.alt ~= "" and not want.npc[id] then n = 1 end -- (a place or a deed, not a kill list)
         local label = (e.alt and e.alt ~= "" and e.alt) or ((e.deed and ek == "npc" and NS.QuestDB.DEEDWORD[e.deed] or ek == "npc" and "Kill " or ek == "item" and "Get " or "Use ") .. (e.name or "?"))
-        Do(kind .. k, EntryPoints(e), label .. (n > 1 and (" x" .. n) or ""), { text = "", numFulfilled = 0, numRequired = n, type = kind }, e, true)
+        Do(kind .. k, pts, label .. (n > 1 and (" x" .. n) or ""), { text = "", numFulfilled = 0, numRequired = n, type = kind }, e, true)
       end
     end
   end
@@ -1313,12 +1351,33 @@ function R.BuildNodes(here)
   local goal = NS.cdb.goal
   for _, qid in ipairs(type(goal) == "table" and type(goal.quests) == "table" and goal.quests or {}) do Want(qid) end
   for _, qid in ipairs(NS.XPRun and NS.XPRun.List() or {}) do Want(qid) end
-  for _, qid in ipairs(more) do
+  -- one that opens with another of them (or one in your log): picked up once that's handed in
+  local inPlan = {}
+  for _, q in ipairs(QuestLog()) do inPlan[q.id] = true end
+  for _, qid in ipairs(more) do inPlan[qid] = true end
+  local sorted, put, leads = {}, {}, R.Leads(inPlan)
+  local function Sorted(qid)
+    if put[qid] then return end
+    put[qid] = true
+    for _, p in ipairs(R.Before(qid, inPlan, leads)) do for _, m in ipairs(more) do if m == p then Sorted(p) end end end
+    sorted[#sorted + 1] = qid
+  end
+  for _, qid in ipairs(more) do Sorted(qid) end
+  for _, qid in ipairs(sorted) do
     if #nodes > R.MOST then break end
-    if NS.LevelGuide and NS.LevelGuide.PickOnly(qid) then
+    local deps, waits = {}, false
+    for _, p in ipairs(R.Before(qid, inPlan, leads)) do
+      local at
+      for i, nd in ipairs(nodes) do if nd.key == p .. ":turnin" then at = i end end
+      if at then deps[#deps + 1] = at else waits = true end
+    end
+    local first = #nodes + 1
+    if waits then -- (what opens it can't be handed in on this round: it joins once that's done)
+    elseif NS.LevelGuide and NS.LevelGuide.PickOnly(qid) then
       local nd = PickupNode(qid, here, elsewhere, unknown)
-      if nd then nodes[#nodes + 1] = nd end
+      if nd then nodes[first] = nd end
     else R.QuestNodes(qid, here, nodes, elsewhere, unknown, free) end
+    if nodes[first] and nodes[first].kind == "pickup" then nodes[first].deps = deps end
   end
   if NS.LevelGuide and not R.skipped.guide then -- the leveling guide's trainer, or a dungeon's door once its quests are picked up
     local p, label, title, last = NS.LevelGuide.Stop()
@@ -1582,7 +1641,7 @@ function R.Improve(from, nodes, opts, order, show)
       for k, o in ipairs(route) do keys[k] = nodes[o.node].key end
       local think = R.THINK + R.THINK_STOP * #nodes
       local r = Solver.Solve(from, nodes, round == 1 and think or think / 2, NowMs,
-                                   { travel = T.Seconds, level = opts.level, warm = keys, yield = E.Yield, stop = Stale })
+                                   { travel = T.Seconds, level = opts.level, detour = opts.detour, hard = opts.hard, warm = keys, yield = E.Yield, stop = Stale })
       if Stale() then return end
       route = r
       local fresh, prev = 0, from
@@ -1632,7 +1691,7 @@ function R.Compute(force)
   local nodes, elsewhere, unknown = R.BuildNodes(from)
   R.Weight(nodes) -- the chosen order: pathing, or XP / rewards first
   local level = UnitLevel("player")
-  local opts = { travel = NS.Travel and NS.Travel.Seconds or nil, level = level, warm = R.lastOrder }
+  local opts = { travel = NS.Travel and NS.Travel.Seconds or nil, level = level, warm = R.lastOrder, detour = R.Rounds() and R.PASSING or nil, hard = R.Rounds() and R.HARDER or nil }
   local order, cost, secs = Solver.Solve(from, nodes, 15, NowMs, opts)
   R.elsewhere, R.unknown = elsewhere, unknown
   R.generation = (R.generation or 0) + 1

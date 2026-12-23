@@ -121,6 +121,35 @@ local plan -- { L, at, steps, to = { [level] = seconds }, snap }
 function Lg.Busy() return E.Busy("leveling") end
 function Lg.Plan() return plan end
 
+-- Rounds one after another in the same zone: one sweep, as long as all of it is open to you from the start (its quests picked up together, the
+-- areas done once, handed in together). The planner takes the best round, then the next best; done one by one that's back and forth.
+Lg.SWEEP, Lg.SWEEPSECS = 16, 6000 -- quests at once (the log holds 20), seconds
+local function Joins(a, b)
+  if a.kind ~= "quests" or b.kind ~= "quests" or a.m ~= b.m or b.travel >= 240 then return false end
+  if #a.ids + #b.ids > Lg.SWEEP or a.secs + b.secs > Lg.SWEEPSECS then return false end
+  for _, id in ipairs(b.ids) do
+    local f = Lv.Info(id)
+    if not f or f.req > a.from or f.lvl - a.from > (f.kind == "kill" and Lv.K.over or f.kind == "gather" and 4 or 9) or (a.half and a.half[id]) then return false end
+  end
+  return true
+end
+local function Joined(steps)
+  local out = {}
+  for _, c in ipairs(steps) do
+    local a = out[#out]
+    if a and Joins(a, c) then
+      a.to, a.secs, a.xp, a.train = c.to, a.secs + c.secs, a.xp + c.xp, a.train or c.train
+      for _, l in ipairs({ "ids", "along", "dq" }) do
+        local has, all = {}, {}
+        for _, t in ipairs({ a[l], c[l] }) do for _, id in ipairs(t) do if not has[id] then has[id] = true all[#all + 1] = id end end end
+        a[l] = all
+      end
+      for id, how in pairs(List(c.half)) do a.half = a.half or {} a.half[id] = how end
+    else out[#out + 1] = c end
+  end
+  return out
+end
+Lg.Joined = Joined
 local function Steps(st)
   local brings = {} -- what's taken along counts only if the plan ever gets it to where it goes
   for _, s in ipairs(st.log) do for _, id in ipairs(s.ids or {}) do brings[id] = true end end
@@ -141,7 +170,7 @@ local function Steps(st)
     end
     out[#out + 1] = c
   end
-  return out
+  return Joined(out)
 end
 
 -- the step you're at, finished: what's left of it is taken as done before the rest is planned

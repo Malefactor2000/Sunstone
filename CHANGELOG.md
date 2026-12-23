@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.9.1
+
+- Fixed: the leveling guide and XP runs led you through quests one at a time: pick one up, do it, walk back, hand it in, then pick up the next one for the same spot. The route wrongly counted every quest you were holding as a cost. Now it's one round: pick up what a place has, do the area once, hand it all in together. In our tests the same quests took about 5 to 22% less walking.
+- The leveling guide joins rounds in the same zone into one step when you're high enough for all of it, instead of finishing one or two quests before looking at the next.
+- The route knows quest chains: the next part is a stop only after the part before it is handed in, and a quest that sends you to someone is handed in before you take what they offer (taking theirs first can close it).
+- Quests you haven't picked up yet that want something from a one-of-a-kind creature count as one kill, not six, so their time is no longer far too long.
+
 ## 2.9.0
 
 - New: the Leveling guide (XP & Route tab, or /sun guide). It works out the fastest way to 60 from where you are, over every zone and city your side can reach, not just the one you're in: which quests, where and in what order, by their XP and gold against the walking, the kills and the luck a drop needs. Quick quests without killing come first where they pay, class quests for a spell or pet (demons, forms, stances, taming, totems) come as soon as they open, trainer visits are planned in, and each dungeon near your way gets its quests collected and one run around the right level.
