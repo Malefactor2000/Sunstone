@@ -172,7 +172,7 @@ local function StopText(s)
   local q = s.node.quest
   if s.node.kind == "sell" then return "Sell at a merchant" .. (s.who and " (" .. s.who .. ")" or "") end
   return (s.node.kind == "turnin" and "Turn in: " .. (q.title or "?"))
-    or (s.node.kind == "pickup" and "Pick up: " .. (q.title or "?")) or s.node.label
+    or (s.node.kind == "pickup" and NS.Route.PickText(s)) or s.node.label
 end
 
 -- The route's details live here (it has no window of its own): next stop, then every stop in order.

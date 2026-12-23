@@ -1100,6 +1100,14 @@ local function PickupNode(qid, here, elsewhere, unknown)
   if #cands > 0 then
     return { kind = "pickup", quest = { id = qid, title = title }, label = "Pick up", cands = cands, key = qid .. ":pickup", deps = {} }
   end
+  -- nobody gives it: something in your bags starts it (the Tome of Valor), right where you stand
+  local item = #pts == 0 and type(st) == "table" and type(st[3]) == "table" and st[3][1]
+  local at = item and NS.Engine and NS.Engine.Have(item) > 0 and (here.m and here.x and here or NS.Engine.Here())
+  if at and at.m and at.wx and at.inst == here.inst then
+    local use = NS.Engine.ItemName(item)
+    return { kind = "pickup", quest = { id = qid, title = title }, label = "Use " .. use .. " from your bags", use = use, key = qid .. ":pickup", deps = {},
+             cands = { { wx = at.wx, wy = at.wy, inst = at.inst, m = at.m, x = at.x, y = at.y, n = 1 } } }
+  end
   Away(elsewhere, unknown, pts, title, "pick up")
 end
 
@@ -1447,11 +1455,12 @@ local function DrawPins()
   end
 end
 
+function R.PickText(s) return s.node.use and s.node.label or "Pick up: " .. (s.node.quest.title or "?") end
 local function StopTitle(s)
   local q = s.node.quest
   if s.node.kind == "corpse" or s.node.kind == "sell" then return s.node.label end
   if s.node.kind == "turnin" then return "Turn in: " .. (q.title or "?") end
-  if s.node.kind == "pickup" then return "Pick up: " .. (q.title or "?") end
+  if s.node.kind == "pickup" then return R.PickText(s) end
   return s.node.label .. "  |cff8f7d68(" .. (q.title or "?") .. ")|r"
 end
 
@@ -1480,7 +1489,7 @@ local function SetArrow()
   -- a ghost whose body Sunstone can't place: no arrow at all rather than one pointing at a quest
   if R.ghost and s.key ~= "corpse" then ClearArrow(); R.hop, R.target = nil, nil; if NS.Arrow then NS.Arrow.Hold(true) end return end
   local title = (s.node.kind == "turnin" and "Turn in: " .. (s.node.quest.title or "?"))
-    or (s.node.kind == "pickup" and "Pick up: " .. (s.node.quest.title or "?")) or s.node.label
+    or (s.node.kind == "pickup" and R.PickText(s)) or s.node.label
   local up = s.node.kind == "pickup" and NS.QuestFind and NS.QuestFind.SPOT and NS.QuestFind.SPOT[s.node.quest.id]
   if up then title = title .. " (" .. up[1] .. ")" end
   local hop = Hop(s)

@@ -424,6 +424,25 @@ local function Offered(greeting)
   return out
 end
 
+-- The next part of a chain comes a moment after the part before it is handed in, and the giver's window can be back before it's in the list
+-- (A New Plague, the user's own mage, 23 December 2026: marked as "not at 9", taken at 9 a moment later). So nothing is learned about it just then.
+R.JUSTNOW = 60
+local handed = {} -- [quest] = when you handed it in
+local function JustOpened(id)
+  local E = NS.Engine
+  for _, field in ipairs({ { "preQuestSingle", 6 }, { "preQuestGroup", 7 } }) do
+    local l = E.QuestField(id, field[1], field[2])
+    for _, p in pairs(type(l) == "table" and l or {}) do if handed[p] and GetTime() - handed[p] < R.JUSTNOW then return true end end
+  end
+  for p, at in pairs(handed) do if GetTime() - at < R.JUSTNOW and E.Q("Quest", p, "nextQuestInChain") == id then return true end end
+  return false
+end
+function R.HandedIn(id) if type(id) == "number" then handed[id] = GetTime() end end
+function R.GotIt(id) -- offered to you, or taken: whatever was noted about it is wrong
+  local n = NS.cdb and NS.cdb.notyet
+  if type(n) == "table" and id and n[id] then n[id] = nil end
+end
+
 function R.AtGiver(greeting)
   local E, offered = NS.Engine, Offered(greeting)
   local g = NS.GUID("npc")
@@ -431,7 +450,7 @@ function R.AtGiver(greeting)
   if not (offered and npc and NS.cdb) then return end
   NS.cdb.notyet = type(NS.cdb.notyet) == "table" and NS.cdb.notyet or {}
   local not_, level, changed, log = NS.cdb.notyet, UnitLevel("player") or 1, false, E.Log()
-  for id, at in pairs(not_) do if offered[id] or type(at) ~= "number" or at < level then not_[id] = nil changed = changed or offered[id] end end
+  for id, at in pairs(not_) do if offered[id] or log[id] or type(at) ~= "number" or at < level then not_[id] = nil changed = changed or offered[id] end end
   local name = E.NpcName(npc)
   local ask = {}
   local starts = E.Q("Npc", npc, "questStarts")
@@ -448,7 +467,7 @@ function R.AtGiver(greeting)
   for id in pairs(ask) do
     if type(id) == "number" and not offered[id] and not not_[id] and not log[id] and not E.Past(id) and E.QuestReq(id) <= level and E.QuestOK(id) then
       local chain = E.Chain(id)
-      if chain and #chain == 0 then
+      if chain and #chain == 0 and not JustOpened(id) then
         not_[id], changed = level, true
         local routed = false
         for _, s in ipairs(NS.Route and NS.Route.stops or {}) do if s.key == id .. ":pickup" then routed = true end end
@@ -465,11 +484,13 @@ end
 
 function R:Init()
   NS.Safe("quest record", Prune)
+  NS.On("QUEST_TURNED_IN", function(id) R.HandedIn(id) end)
   NS.On("GOSSIP_SHOW", function() NS.Safe("quests offered", R.AtGiver) end)
   NS.On("QUEST_GREETING", function() NS.Safe("quests offered", R.AtGiver, true) end)
   NS.On("QUEST_DETAIL", function()
     local id = GetQuestID and GetQuestID()
     if type(id) == "number" and id > 0 then
+      R.GotIt(id)
       NS.Safe("quest record", Mark, id, "s")
       NS.Safe("quest record", Rewards, id)
       R.detail = { id, GetTime() }
@@ -480,6 +501,7 @@ function R:Init()
     local id = type(b) == "number" and b or a
     if type(id) ~= "number" then return end
     places = nil
+    R.GotIt(id)
     C_Timer.After(1, function() NS.Safe("quest record", FromLog, id) end)
   end)
   local function Ending()

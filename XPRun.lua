@@ -822,7 +822,7 @@ end
 function X.Text(s)
   local q = s.node.quest
   if s.node.kind == "sell" then return "Sell at a merchant" end
-  return (s.node.kind == "turnin" and "Turn in: " .. (q.title or "?")) or (s.node.kind == "pickup" and "Pick up: " .. (q.title or "?")) or s.node.label
+  return (s.node.kind == "turnin" and "Turn in: " .. (q.title or "?")) or (s.node.kind == "pickup" and R.PickText(s)) or s.node.label
 end
 function X.Page()
   local rows = {}

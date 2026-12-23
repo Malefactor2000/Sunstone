@@ -78,6 +78,10 @@ local function Left(q) -- the share of a quest still to do
   return n / #objs
 end
 local function Off(id) return List(NS.cdb.route.off)[id] == true end
+local function Passed(id) -- in your log, but you skipped its step: left alone until two levels later, or until you switch it on
+  local at = List(Cfg().passed)[id]
+  return type(at) == "number" and Level() < at + 2
+end
 local function You()
   local here = E.Here()
   if not here or not here.wx then return nil end
@@ -86,17 +90,18 @@ local function You()
   local log = E.Log()
   for id, f in pairs(fs) do
     E.Yield()
-    if E.Past(id) and not log[id] then st.done[id] = true end
+    if not log[id] then if E.Behind(id) then st.done[id] = true elseif E.Past(id) then st.shun[id] = true end end
     if X.Never(id) or Off(id) then st.shun[id] = true end
-    for _, l in ipairs({ f.preG, f.preS }) do for _, p in pairs(l) do if st.done[p] == nil and E.Past(p) and not log[p] then st.done[p] = true end end end
+    for _, l in ipairs({ f.preG, f.preS }) do for _, p in pairs(l) do if st.done[p] == nil and E.Behind(p) and not log[p] then st.done[p] = true end end end
+    if f.item and E.Have(f.item) > 0 then for _, p in pairs(f.preS) do st.done[p] = true end end -- (the book is in your bags: what gives it is behind you)
     if E.NotYet(id) then f.req = max(f.req, E.QuestReq(id)) end
   end
   for _, e in ipairs(List(Lv.dq)) do
     if E.Past(e.id) and not log[e.id] then st.done[e.id] = true end
-    for _, l in ipairs({ e.preG, e.preS }) do for _, p in pairs(l) do if st.done[p] == nil and E.Past(p) and not log[p] then st.done[p] = true end end end
+    for _, l in ipairs({ e.preG, e.preS }) do for _, p in pairs(l) do if st.done[p] == nil and E.Behind(p) and not log[p] then st.done[p] = true end end end
   end
   for id, q in pairs(log) do
-    if q.failed or Off(id) then st.shun[id] = true
+    if q.failed or Off(id) or Passed(id) then st.shun[id] = true
     else local left = Left(q) st.inlog[id] = { done = left <= 0, left = left } end
   end
   for n in pairs(Cfg().ran) do st.ran[n] = true end
@@ -205,10 +210,22 @@ local function Use(k) -- one set of the planner's numbers
 end
 
 -- keep: the step you're at stays (a plan that keeps changing its mind is no plan); its rest is worked out anew
+-- On, but with no step: the last one ended where nothing could be planned (in a dungeon, in a fight right after logging in). Tried again
+-- until there is one.
+function Lg.Again()
+  NS.Debounce("leveling guide again", 20, function()
+    local c = Cfg()
+    if not c.follow or c.now or Level() >= 60 or Lg.Busy() then return end
+    local here = E.Here() -- (cheap to ask; the plan isn't)
+    if not here or not here.wx or not NS.Safe("leveling guide", Lg.Make, false) then Lg.Again() end
+  end)
+end
 function Lg.Make(keep, done)
   if Lg.Busy() or Level() >= 60 or (InCombatLockdown and InCombatLockdown() and not plan) then return false end
   Lg.why = nil
   return E.Job("leveling", function()
+    local at = E.Here()
+    if not at or not at.wx then return { none = true } end
     if E.Log and R.HereNow then R.HereNow() end
     Lv.Facts()
     local you = You()
@@ -233,6 +250,7 @@ function Lg.Make(keep, done)
     Lv.Rest()
     if type(res) ~= "table" or res.none then
       Lg.why = "Sunstone can't tell where you are, or its quest list isn't ready yet. Try again in a moment, out in the open."
+      if Cfg().follow and not Cfg().now then Lg.Again() end
       Refresh()
       return
     end
@@ -256,10 +274,29 @@ local function Changed()
   R.UpdatePanel()
   Refresh()
 end
--- nothing to wait for with this one: done, switched off, or its giver hasn't got it for you
-local function Closed(id)
+-- What has to be handed in before it's offered, all there by Has_(quest)? (Something in your bags that starts it: nothing else is needed.)
+local function Opens(id, Has_)
+  local f = Lv.Info(id)
+  if f and f.item and E.Have(f.item) > 0 then return true end
+  for _, p in pairs(f and f.preG or List(E.QuestField(id, "preQuestGroup", 7))) do if not Has_(p) then return false end end
+  local one = f and f.preS or List(E.QuestField(id, "preQuestSingle", 6))
+  if next(one) == nil then return true end
+  for _, p in pairs(one) do if Has_(p) then return true end end
+  return false
+end
+-- nothing to wait for with this one: done, switched off, its giver hasn't got it for you, or the same goes for the one before it
+local function Closed(id, seen)
   if E.Log()[id] then return Off(id) end
-  return E.Past(id) or X.Never(id) or Off(id) or E.NotYet(id) ~= nil
+  if E.Past(id) or X.Never(id) or Off(id) or E.NotYet(id) ~= nil then return true end
+  seen = seen or {}
+  if seen[id] then return false end
+  seen[id] = true
+  local c = List(Cfg().now)
+  return not Opens(id, function(p)
+    if E.Behind(p) then return true end
+    if E.Log()[p] then return not Off(p) and not List(Cfg().held)[p] end
+    return (Has(c.ids, p) or Has(c.along, p) or Has(c.dq, p)) and not Closed(p, seen)
+  end)
 end
 local function Halfway(c, id) -- one handed in over the sea: this step's part of it done?
   local how, q = List(c.half)[id], E.Log()[id]
@@ -268,7 +305,8 @@ end
 function Lg.Left(c) -- what's still to do in a step
   local n = 0
   for _, id in ipairs(List(c.ids)) do if not Closed(id) and not Halfway(c, id) then n = n + 1 end end
-  for _, l in ipairs({ List(c.along), List(c.dq) }) do for _, id in ipairs(l) do if not E.Log()[id] and not Closed(id) then n = n + 1 end end end
+  -- (taken along for a later step: one that isn't open at your level yet isn't waited for)
+  for _, l in ipairs({ List(c.along), List(c.dq) }) do for _, id in ipairs(l) do if not E.Log()[id] and not Closed(id) and E.QuestReq(id) <= Level() then n = n + 1 end end end
   return n
 end
 function Lg.Finished(c)
@@ -289,8 +327,9 @@ local function Hold()
 end
 function Lg.Holds(id) return Lg.Following() and Cfg().held[id] == true end
 function Lg.Free(id, on) -- you switched one on or off yourself: that's how it stays
-  if not Lg.Following() then return end
   local c = Cfg()
+  if on and type(c.passed) == "table" then c.passed[id] = nil end
+  if not Lg.Following() then return end
   c.free = type(c.free) == "table" and c.free or {}
   c.free[id] = on or nil
   if on then c.held[id] = nil end
@@ -307,9 +346,18 @@ end
 function Lg.Picks()
   local c, out = Lg.Now(), {}
   if not c then return out end
-  local room = X.LogRoom()
+  local room, log, want, got = X.LogRoom(), E.Log(), {}, {}
+  if room <= 0 then return out end
   for _, l in ipairs({ List(c.ids), List(c.along), List(c.dq) }) do
-    for _, id in ipairs(l) do if #out < room and not E.Log()[id] and not Closed(id) then out[#out + 1] = id end end
+    for _, id in ipairs(l) do if not log[id] and not Closed(id) and E.QuestReq(id) <= Level() then want[#want + 1] = id end end
+  end
+  local function There(p) return got[p] or log[p] ~= nil or E.Behind(p) end
+  local more = true
+  while more do -- (what fits in the log, never the next of a chain without the one before it)
+    more = false
+    for _, id in ipairs(want) do
+      if #out < room and not got[id] and Opens(id, There) then out[#out + 1], got[id], more = id, true, true end
+    end
   end
   return out
 end
@@ -334,6 +382,17 @@ function Lg.Status() -- the route has nothing to show: why
   local c = Lg.Now()
   if not c then return Lg.Busy() and "The leveling guide is working out your plan..." or nil end
   if c.kind == "grind" then return "Leveling guide: plain killing pays best here until level " .. c.to .. ". The Grind tab has the camps near you." end
+  local names, log = {}, E.Log()
+  for _, id in ipairs(List(c.ids)) do if not Closed(id) then names[#names + 1] = (E.QuestName(id) or "?") .. (log[id] and "" or " (to pick up)") end end
+  if #names > 0 then
+    local n, here = #names, E.Here()
+    if here and here.inst and c.place and c.place.inst and here.inst ~= c.place.inst then
+      return "Leveling guide: this step is in " .. Zone(c.m) .. ", and Sunstone knows no way there from here. Once you're over there the route goes on, or press Skip in the guide."
+    end
+    if X.LogRoom() <= 0 then return "Leveling guide: your quest log is full, so this step's quests can't be picked up. Hand in or abandon one to go on." end
+    return "Leveling guide: the route can't lead you to what's left of this step: " .. table.concat(names, ", ", 1, min(3, n)) .. (n > 3 and " and " .. (n - 3) .. " more" or "")
+      .. ". Do it if you know where, or press Skip in the guide to go on."
+  end
   return "Leveling guide: nothing for the route in this step right now. Open the guide to see it."
 end
 function Lg.InStep(id) local c = Lg.Now() return c ~= nil and Has(c.ids, id) end
@@ -343,7 +402,7 @@ function Lg.Check() -- anything new: the step done, or the character past it?
   local c = Cfg().now
   if Lg.Finished(c) or (c.kind == "quests" and Level() >= (c.to or 60) + 2) then
     Cfg().now = nil
-    Lg.Make(false)
+    if not Lg.Make(false) then Lg.Again() end
   else
     Hold()
     Changed()
@@ -356,20 +415,24 @@ function Lg.Skip() -- this step isn't for you: the plan goes on without it
   elseif c.kind == "train" then c.doneTrain = true Cfg().noTrain = Level()
   elseif c.kind == "quests" then
     NS.cdb.route.noPick = type(NS.cdb.route.noPick) == "table" and NS.cdb.route.noPick or {}
-    for _, id in ipairs(List(c.ids)) do if not E.Log()[id] and not E.Past(id) then NS.cdb.route.noPick[id] = true end end
+    local cfg = Cfg()
+    cfg.passed = type(cfg.passed) == "table" and cfg.passed or {}
+    for _, id in ipairs(List(c.ids)) do
+      if E.Log()[id] then cfg.passed[id] = Level() elseif not E.Past(id) then NS.cdb.route.noPick[id] = true end
+    end
   end
   Cfg().now = nil
-  if not Lg.Make(false) then Changed() end
+  if not Lg.Make(false) then Changed() Lg.Again() end
   Refresh()
 end
 function Lg.Off() local cfg = Cfg() cfg.follow, cfg.now, cfg.held, cfg.free = false, nil, {}, nil end
 function Lg.Follow(on)
   local cfg = Cfg()
   cfg.follow = on and true or false
-  cfg.now, cfg.held, cfg.free = nil, {}, nil
+  cfg.now, cfg.held, cfg.free, cfg.passed = nil, {}, nil, nil
   if on then
     if not X.On() then X.SetOn(true) end
-    if plan and plan.L == Level() and time() - plan.at < 600 then Lg.Begin(plan.steps[1]) else Lg.Make(false) end
+    if plan and plan.L == Level() and time() - plan.at < 600 then Lg.Begin(plan.steps[1]) elseif not Lg.Make(false) then Lg.Again() end
     if not NS.cdb.route.enabled then R.Enable(true) end
   else
     Changed()
@@ -423,6 +486,7 @@ local function QuestRow(id, note)
   elseif log then state, ring = R.Finished(log) and "ready to hand in" or "in your log", "good"
   elseif off then state = "you switched it off"
   elseif E.NotYet(id) then state = "its giver hasn't got it for you yet"
+  elseif f and f.item and E.Have(f.item) > 0 then state = "use " .. (E.ItemName(f.item) or "what starts it") .. " from your bags"
   else state = f and f.who and ("pick up from " .. f.who) or "to pick up" end
   local b = { state }
   if f then

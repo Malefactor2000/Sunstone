@@ -239,8 +239,10 @@ local function Fact(qid, classy)
   if lvl <= 0 and not classy[qid] then return nil end
   if lvl <= 0 then lvl = max(req, 1) end
   local S, who = Ends(qid, "startedBy")
+  local item -- (what starts it, when nobody does: the Tome of Valor, from the quest before it)
   if not S then
-    local p, w = E.QuestStart(qid)
+    local p, w, it = E.QuestStart(qid)
+    item = it
     if p and p.wx then S, who = { p }, w
     elseif classy[qid] then S = Ends(qid, "finishedBy") end -- (begun by something the last one gives: where it goes)
     if not S then return nil end
@@ -259,6 +261,11 @@ local function Fact(qid, classy)
   local xp = E.QuestXP(qid) or 0
   local f = { id = qid, lvl = lvl, req = req, xp = xp, money = X.QuestMoney(qid) or 0, who = who, cls = classy[qid], own = (tonumber(E.QuestField(qid, "requiredClasses", 5)) or 0) > 0 or nil, O = {}, kills = 0, work = 0,
               preG = List(E.QuestField(qid, "preQuestGroup", 7)), preS = List(E.QuestField(qid, "preQuestSingle", 6)), ex = List(E.Q("Quest", qid, "exclusiveTo")) }
+  if item then
+    f.item = item
+    if next(f.preS) == nil and next(f.preG) == nil then f.preS = List(E.Q("Item", item, "questRewards")) end
+    if next(f.preS) == nil and next(f.preG) == nil and E.Have(item) == 0 then return nil end -- (nothing says where you'd get it)
+  end
   local nodes, away, unknown = {}, {}, {}
   local whole = R.QuestNodes(qid, S[1], nodes, away, unknown)
   local function Stops()

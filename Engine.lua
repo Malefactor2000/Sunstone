@@ -31,10 +31,34 @@ end
 local function Lib() return NS.Quests() end
 E.Lib = Lib
 
+-- Which races a quest is for, where the game itself says other than the databases do (tools/addon_data/races.py, 23 December 2026): Classic's
+-- and Questie's limits from when only some races had the class kept an Orc mage from her robes of 15 and 26. Two quests that are the same one at
+-- two places (the voidwalker's) shut each other out.
+local function Game(id, field)
+  local s = _G.SunstoneQuests
+  if type(s) ~= "table" then return nil end
+  if field == "requiredRaces" then
+    local r = s.races and s.races[id]
+    if r == "A" or r == "H" then return (UnitFactionGroup("player") or "Horde"):sub(1, 1) == r and 0 or 1099511627776 end -- (QuestDB.lua's marks)
+    if r == "" then return 0 end
+    return r
+  end
+  return s.versions and s.versions[id]
+end
 local function Q(ent, id, field)
   local L = Lib()
   if not L or not L[ent] or id == nil then return nil end
+  local mine
+  if ent == "Quest" and (field == "requiredRaces" or field == "exclusiveTo") then
+    mine = Game(id, field)
+    if mine and field == "requiredRaces" then return mine end
+  end
   local ok, v = pcall(L[ent].Get, id, field)
+  if mine then -- (another version of it: beside what the database says)
+    local out = {}
+    for _, l in ipairs({ ok and type(v) == "table" and v or {}, mine }) do for _, x in pairs(l) do out[#out + 1] = x end end
+    return out
+  end
   if ok then return v end
 end
 E.Q = Q
@@ -526,6 +550,13 @@ function E.Past(qid)
   for _, e in pairs(List(Q("Quest", qid, "exclusiveTo"))) do if E.Done(e) or log[e] then return true end end
   local nxt = Q("Quest", qid, "nextQuestInChain")
   return type(nxt) == "number" and nxt > 0 and nxt ~= qid and (E.Done(nxt) or log[nxt] ~= nil) or false
+end
+
+-- Handed in, so what comes after it is open. Not the same as Past: another version of it done (the Orc's Call of Earth) doesn't open this one's next.
+function E.Behind(qid)
+  if E.Done(qid) then return true end
+  local nxt = Q("Quest", qid, "nextQuestInChain")
+  return type(nxt) == "number" and nxt > 0 and nxt ~= qid and (E.Done(nxt) or E.Log()[nxt] ~= nil) or false
 end
 
 -- Quests still to do before this one, in order; nil = this character can't get it.

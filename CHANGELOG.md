@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.9.2
+
+- Fixed: about 180 quests still had Classic's race limits, though Forever opened most of them: the mage's quests at 10, 15 and 26 for an Orc mage, the Paladin's Tome of Valor, A New Plague. Who may have a quest now comes from the game's own data, with Questie or without.
+- Fixed: the leveling guide could send you to a giver who wouldn't have the quest yet: one that opens a level or two later, or the next of a chain when the one before it was refused, switched off, left out for a full log, or done in another race's version.
+- Fixed: right after a hand-in, the next part of a chain could be noted as "not offered yet" and stay off the route until your next level.
+- Fixed: Skip gave you the same step again when its quests were already in your log. They are now left alone until two levels later, or until you switch them on.
+- Fixed: the leveling guide could stop for good when a step ended inside a dungeon. It now goes on once you're outside.
+- New: a quest that starts from something in your bags (the Tome of Valor) is a stop of its own: "Use Tome of Valor from your bags".
+- When the route has nothing to show, the guide says why: a full quest log, a step on the other continent, or which quests it can't lead you to.
+
 ## 2.9.1
 
 - Fixed: the leveling guide and XP runs led you through quests one at a time: pick one up, do it, walk back, hand it in, then pick up the next one for the same spot. The route wrongly counted every quest you were holding as a cost. Now it's one round: pick up what a place has, do the area once, hand it all in together. In our tests the same quests took about 5 to 22% less walking.
