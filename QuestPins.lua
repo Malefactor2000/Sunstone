@@ -152,17 +152,21 @@ function Q.Objectives()
       local texts, used = {}, {}
       for i, x in ipairs(q.objectives) do texts[i] = { t = x.text or "", done = x.finished, type = x.type, i = i } end
       -- the log's line for a name ("Razormane Defender slain: 3/8"), or the next one of that kind
-      local function Line(name, kind)
+      local function Line(name, kind, deed)
         local low = type(name) == "string" and name:lower() or nil
         for i, x in ipairs(texts) do if not used[i] and low and x.t:lower():find(low, 1, true) then used[i] = true return x end end
         for i, x in ipairs(texts) do if not used[i] and x.type == kind then used[i] = true return x end end
+        if deed then -- (someone to talk to is an "event" in the log)
+          for i, x in ipairs(texts) do if not used[i] and x.type ~= "monster" and x.type ~= "object" and x.type ~= "item" then used[i] = true return x end end
+        end
       end
       for _, e in pairs(type(o) == "table" and type(o[1]) == "table" and o[1] or {}) do
-        local x = type(e) == "table" and e[1] and Line(E.NpcName(e[1]), "monster")
-        if x and not x.done then Add(E.Points("Npc", e[1]), "kill", x); want[e[1]] = want[e[1]] or x.t end
+        local deed = type(e) == "table" and e[1] and NS.QuestDB.Deed(q.id, 1, e[1])
+        local x = type(e) == "table" and e[1] and Line(E.NpcName(e[1]), "monster", deed)
+        if x and not x.done then Add(E.Points("Npc", e[1]), deed and "use" or "kill", x); want[e[1]] = want[e[1]] or x.t end
       end
       for _, e in pairs(type(o) == "table" and type(o[2]) == "table" and o[2] or {}) do
-        local x = type(e) == "table" and e[1] and Line(E.Q("Object", e[1], "name"), "object")
+        local x = type(e) == "table" and e[1] and Line(E.Q("Object", e[1], "name"), "object", NS.QuestDB.Deed(q.id, 2, e[1]))
         if x and not x.done then Add(E.Points("Object", e[1]), "use", x) end
       end
       for _, e in pairs(type(o) == "table" and type(o[3]) == "table" and o[3] or {}) do

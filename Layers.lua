@@ -491,6 +491,26 @@ local function Enter(R, x, y, indoors, swimming)
   if indoors then return Pick(R, x, y, nil, true, swimming) end
 end
 
+-- Cities that are one building from wall to wall, streets and all: there's no outdoor ground to be on, so wherever you turn up
+-- (out of Ragefire, off a portal, after a /reload) you're on one of its floors, way in or not. Every listed person in them
+-- stands on one. (Undercity has its own rule: its map says which side of the ground you're on.)
+local CITY = { [1453] = true, [1454] = true, [1455] = true }   -- Stormwind, Orgrimmar, Ironforge
+L.CITY = CITY
+-- the city building at a spot: the one that takes up the most ground there, with a floor within a step
+local function CityAt(inst, x, y, rad)
+  local best, size
+  for _, R in ipairs(RegionsAt(inst, x, y)) do
+    local n = R.nrows * R.ncols
+    if not R.ui and (not size or n > size) then
+      local ci, cj = CellOf(R, x, y)
+      local has
+      for i = ci - rad, ci + rad do for j = cj - rad, cj + rad do local fl = Floors(R, i, j) if fl and #fl > 0 then has = true end end end
+      if has then best, size = R, n end
+    end
+  end
+  return best
+end
+
 function L.Track()
   local hbd = NS.HBD and NS.HBD()
   if not hbd then return end
@@ -527,6 +547,11 @@ function L.Track()
         break
       end
     end
+  end
+  if not cur and CITY[C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player") or 0] then
+    local R = CityAt(inst, px, py, 1)
+    local k = R and Pick(R, px, py, nil, nil, swimming) -- (the lowest: the street, not the roof or the canyon's rim over it)
+    if k then cur = { R = R, k = k } end
   end
   -- Undercity: its own map says whether you're down in the city or up in the ruins
   for _, R in ipairs(RegionsAt(inst, px, py)) do
@@ -624,6 +649,12 @@ local function GoalAt(inst, tx, ty, m)
       end
       if any then return R, g end
     end
+  end
+  -- in a city that's all one building, a spot nobody is marked at (Forever's own people) is on its street
+  if CITY[m] then
+    local R = CityAt(inst, tx, ty, 2)
+    local k = R and (Pick(R, tx, ty, nil, nil, false) or Nearest(R, tx, ty, 0, 2))
+    if k then return R, { [k] = true } end
   end
 end
 

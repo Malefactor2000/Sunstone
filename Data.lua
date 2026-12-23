@@ -5203,7 +5203,7 @@ D.loot = {
 [276456]={{30,"Black Guard Swordsmith",3.1}},[276732]={{1,"Overseer Wrex",32}},[276733]={{1,"Overseer Wrex",33}},[276734]={{1,"Overseer Wrex",33}},[276735]={{1,"Tidemistress Ca'zass",33}},
 [276736]={{1,"Tidemistress Ca'zass",30}},[276737]={{1,"Tidemistress Ca'zass",33}},[276738]={{1,"Katerina the Cleaner",27}},[276739]={{1,"Katerina the Cleaner",42}},
 [276740]={{1,"Katerina the Cleaner",31}},[276741]={{1,"The Questioner",32}},[276742]={{1,"The Questioner",30}},[276743]={{1,"The Questioner",38}},[276744]={{1,"Blazeroar",33}},
-[276745]={{1,"Blazeroar",34}},[276746]={{1,"Blazeroar",34}},[276786]={{2,"Sonya Darkhallow"}},[276877]={{5,"Plugger Spazzring",30}},[276879]={{5,"Phalanx",24}},[276884]={{5,"Warder Stilgiss"}},
+[276745]={{1,"Blazeroar",34}},[276746]={{1,"Blazeroar",34}},[276877]={{5,"Plugger Spazzring",30}},[276879]={{5,"Phalanx",24}},[276884]={{5,"Warder Stilgiss"}},
 [276890]={{1,"Blazeroar"}},[277117]={{5,"Grizzle",21}},[277129]={{5,"Magmus"}},[278202]={{13,"Bandalar"}},[278203]={{13,"Bandalar"}},[278204]={{13,"Bandalar"}},[278205]={{13,"Bandalar"}},
 [278206]={{13,"Bandalar"}},[278207]={{13,"Bandalar"}},[278208]={{13,"Bandalar"}},[278209]={{13,"Bandalar"}},[278210]={{13,"Bandalar"}},[278211]={{13,"Bandalar"}},
 [278212]={{13,"Bandalar"}},[278213]={{13,"Bandalar"}},[278214]={{13,"Bandalar"}},[278215]={{13,"Bandalar"}},[278216]={{13,"Ancient of Decay"}},[278217]={{13,"Ancient of Decay"}},

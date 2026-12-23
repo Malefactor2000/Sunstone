@@ -377,6 +377,20 @@ local function RaceOK(mask)
   return mask % (2 * raceFlag) >= raceFlag -- (Forever's newer races are past 32 bits: no bit library here)
 end
 
+-- true when only the other faction's races can take a quest with this race mask
+local function OtherSideMask(mask)
+  if type(mask) ~= "number" or mask == 0 then return false end
+  if mask == 1099511627776 then return true end
+  local L = Lib()
+  local masks = L and L.Enum and L.Enum.factionRaceMasks
+  local mine = UnitFactionGroup("player") == "Alliance" and "Alliance" or "Horde"
+  local m, o = masks and masks[mine], masks and masks[mine == "Alliance" and "Horde" or "Alliance"]
+  if type(m) ~= "number" or type(o) ~= "number" then return false end
+  local lo = mask % 4294967296 -- (Forever's newer races sit past 32 bits; the classic ones tell the side)
+  return bit.band(lo, m % 4294967296) == 0 and bit.band(lo, o % 4294967296) ~= 0
+end
+E.OtherSideMask = OtherSideMask
+
 local CLASS_KEY = { WARRIOR = 1, PALADIN = 2, HUNTER = 4, ROGUE = 8, PRIEST = 16, SHAMAN = 64, MAGE = 128, WARLOCK = 256, DRUID = 1024 }
 E.RaceOK = RaceOK
 local function ClassOK(mask)
@@ -905,6 +919,78 @@ function E.Report(item)
 end
 
 -- The ways to get a recipe (for its own page and for crafting): rows, and the quickest one's minutes
+-- A recipe only the other faction can get (its vendors and quests are all theirs, nothing drops it): "Alliance" or "Horde", and
+-- the other side's vendors and quests. nil when your side has a way.
+function E.OtherSide(r)
+  if not r or not r.ri or r.st or r.d or r.o then return nil end
+  local D = E.Data()
+  if D.loot[r.ri] then return nil end
+  local Csrc = type(_G.SunstoneCollect) == "table" and _G.SunstoneCollect or {}
+  if (Csrc.rate and Csrc.rate[r.ri]) or (Csrc.chest and Csrc.chest[r.ri]) or (Csrc.inside and Csrc.inside[r.ri]) then return nil end
+  local vend, quests = {}, {}
+  for _, id in pairs(List(r.v)) do
+    if type(id) == "number" then
+      if E.Friendly(id) then return nil end
+      vend[#vend + 1] = id
+    end
+  end
+  for _, sv in ipairs(E.SeenSellers(r.ri)) do
+    if E.Friendly(sv.npc) then return nil end
+    vend[#vend + 1] = sv.npc
+  end
+  for _, qid in ipairs(r.qs or {}) do
+    if not OtherSideMask(Q("Quest", qid, "requiredRaces")) then return nil end
+    quests[#quests + 1] = qid
+  end
+  if #vend == 0 and #quests == 0 then return nil end
+  return UnitFactionGroup("player") == "Alliance" and "Horde" or "Alliance", vend, quests
+end
+
+-- Whether an item binds when picked up, from the game itself: true, false, or nil while the game hasn't loaded the item yet
+function E.BindsOnPickup(id)
+  local get = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+  if not get or not id then return nil end
+  local r = { pcall(get, id) }
+  if not r[1] or r[2] == nil then
+    if C_Item and C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, id) end
+    return nil
+  end
+  if type(r[15]) ~= "number" then return nil end -- (its 14th answer: 1 = binds when picked up)
+  return r[15] == 1
+end
+
+function E.OtherSideRow(r, side)
+  local _, vend, quests = E.OtherSide(r)
+  local names, seen = {}, {}
+  for _, id in ipairs(vend or {}) do
+    local n = E.NpcName(id)
+    if not seen[n] and #names < 3 then seen[n] = true; names[#names + 1] = n end
+  end
+  for _, qid in ipairs(quests or {}) do if #names < 4 then names[#names + 1] = "the quest " .. E.QuestName(qid) end end
+  local from = #names > 0 and (" (" .. table.concat(names, ", ") .. ")") or ""
+  local need = ""
+  if r.rep then
+    for _, f in ipairs(E.Data().factions) do
+      if f.id == r.rep[1] then need = string.format("\nLearning it also needs %s with %s.", STANDING[r.rep[2]] or "standing", f.n) end
+    end
+  end
+  local bop = E.BindsOnPickup(r.ri)
+  local a = side == "Alliance" and "an " or "a "
+  if bop == true then
+    return { mins = 5000, label = side .. " only: it can't be passed across",
+             d = "Only " .. side .. " vendors or quests have it" .. from .. ", and it binds when picked up, so only " .. a .. side
+               .. " character can learn it." .. need }
+  elseif bop == false then
+    return { mins = 400, label = side .. " only, but it can be passed across",
+             d = "Only " .. side .. " vendors or quests have it" .. from .. ", but it doesn't bind when picked up. " .. (side == "Alliance" and "An " or "A ") .. side
+               .. " character can get it and post it at a goblin Auction House (Booty Bay, Gadgetzan or Everlook, which both sides share); "
+               .. "then you buy it there. Price it at what it's worth in case someone else buys it first: those Auction Houses take a bigger cut." .. need }
+  end
+  return { mins = 400, label = side .. " only",
+           d = "Only " .. side .. " vendors or quests have it" .. from .. ". Whether it binds when picked up (then it can't be passed across) "
+             .. "isn't loaded yet: open this page again in a moment." .. need }
+end
+
 function E.RecipeSources(r)
   local out = {}
   if r.st then
@@ -945,7 +1031,7 @@ function E.RecipeSources(r)
   local listed = {}
   for _, id in pairs(List(r.v)) do listed[id] = true end
   for _, sv in ipairs(E.SeenSellers(r.ri)) do
-    if not listed[sv.npc] then
+    if not listed[sv.npc] and E.Friendly(sv.npc) then -- (one your other faction's character saw counts in OtherSide below)
       local p, mins = E.Nearest(E.Points("Npc", sv.npc))
       local known = not p and E.Data().npcs[sv.npc] -- (Forever's own vendors: Sunstone's data has their spot)
       if known and known[2] and known[3] then p = E.Point(known[2], known[3] / 100, known[4] / 100) end
@@ -959,6 +1045,17 @@ function E.RecipeSources(r)
     local qr = E.QuestRoute(qid)
     if qr then out[#out + 1] = { mins = qr.mins, label = qr.label, place = qr.place, d = qr.d } end
   end
+  -- a dungeon boss that drops it
+  local D = E.Data()
+  for _, l in ipairs(D.loot[r.ri] or {}) do
+    local dg = D.dungeons[l[1]]
+    if dg then
+      local p = dg[4] > 0 and E.Point(dg[4], dg[5] / 100, dg[6] / 100) or nil
+      out[#out + 1] = { mins = 150 + (p and E.Minutes(p) or 30) + ((dg[7] or 0) > UnitLevel("player") + 2 and 5000 or 0), place = p,
+                        label = dg[1] .. ": " .. l[2] .. (l[3] and string.format(" (%s%%)", l[3] >= 10 and math.floor(l[3] + 0.5) or l[3]) or ""),
+                        d = string.format("Levels %d-%d%s", dg[2], dg[3], dg[7] > 0 and (", from level " .. dg[7]) or "") .. (p and ("\nEntrance: " .. PlaceText(p)) or "") }
+    end
+  end
   if NS.Collect then
     for _, row in ipairs((NS.Collect.DropRows(r.ri, r.d, 5))) do
       out[#out + 1] = { mins = (row.mins or 600) + 60, label = row.t, d = row.d, place = row.m and { m = row.m, x = row.x, y = row.y } or nil, drop = true, still = row.still }
@@ -966,6 +1063,8 @@ function E.RecipeSources(r)
     local ah = NS.Collect.AuctionRow(r.ri)
     if ah then out[#out + 1] = { mins = 8, label = ah.t, d = ah.d } end
   end
+  local other = #out == 0 and E.OtherSide(r)
+  if other then out[1] = E.OtherSideRow(r, other) end
   if #out == 0 then
     out[1] = { mins = 500, label = "Where this recipe comes from isn't known yet",
                d = "Open a vendor's window and Sunstone remembers what they sell, for all your characters (Forever's Merchant's Favor vendors sell many patterns)." }

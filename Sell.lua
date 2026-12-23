@@ -218,7 +218,7 @@ local function Work(id, link, bound)
   end
   -- worth listing?
   if r.ah and r.ah > (r.vendor or 0) * 1.4 + 30 and (quality or 1) > 0 then
-    return Say("ah", string.format("About %s there against %s at a vendor%s.", Money(r.ah), r.vendor and Money(r.vendor) or "nothing", r.once and " (one price seen)" or ""))
+    return Say("ah", string.format("About %s on the Auction House against %s at a vendor%s.", Money(r.ah), r.vendor and Money(r.vendor) or "nothing", r.once and " (one price seen)" or ""))
   end
   if class == 1 or class == 11 then return Say("unsure", "A bag or quiver: keep it if it's bigger than one you wear.") end
   if class == 6 then return Say("keep", "Ammunition.") end

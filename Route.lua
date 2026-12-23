@@ -576,14 +576,14 @@ local function DbObjectives(qid)
   local o = QDB.Get(qid, "objectives")
   if type(o) ~= "table" then return lists end
   for _, e in ipairs(o[1] or {}) do
-    lists.monster[#lists.monster + 1] = { kind = "npc", ids = { e[1] }, name = NDB.Get(e[1], "name"), alt = e[2] }
+    lists.monster[#lists.monster + 1] = { kind = "npc", ids = { e[1] }, name = NDB.Get(e[1], "name"), alt = e[2], deed = NS.QuestDB.Deed(qid, 1, e[1]) }
   end
   for _, e in ipairs(o[5] or {}) do
     local ids = type(e[1]) == "table" and e[1] or { e[2] }
     lists.monster[#lists.monster + 1] = { kind = "npc", ids = ids, name = e[3] or NDB.Get(e[2], "name") }
   end
   for _, e in ipairs(o[2] or {}) do
-    lists.object[#lists.object + 1] = { kind = "object", ids = { e[1] }, name = ODB.Get(e[1], "name"), alt = e[2] }
+    lists.object[#lists.object + 1] = { kind = "object", ids = { e[1] }, name = ODB.Get(e[1], "name"), alt = e[2], deed = NS.QuestDB.Deed(qid, 2, e[1]) }
   end
   for _, e in ipairs(o[3] or {}) do
     lists.item[#lists.item + 1] = { kind = "item", ids = { e[1] }, name = IDB.Get(e[1], "name"), alt = e[2] }
@@ -612,6 +612,22 @@ local function MatchObjectives(lists, objectives)
     if not out[idx] and list then
       for _, e in ipairs(list) do
         if not used[e] then used[e] = true; out[idx] = e; break end
+      end
+    end
+  end
+  -- "Speak with someone in Ratchet": an event to the log, a person to the database. The one it names, else the next such one
+  for idx, o in ipairs(objectives) do
+    if not out[idx] and not lists[o.type] then
+      local text = (o.text or ""):lower()
+      for pass = 1, 2 do
+        for _, kind in ipairs({ "monster", "object" }) do
+          for _, e in ipairs(lists[kind] or {}) do
+            if not out[idx] and not used[e] and (pass == 1 and (Contains(text, e.name) or Contains(text, e.alt)) or pass == 2 and e.deed) then
+              used[e] = true
+              out[idx] = e
+            end
+          end
+        end
       end
     end
   end
@@ -937,7 +953,8 @@ local function Work(o, e, qid, idx)
   local have, need = (o.text or ""):match("(%d+)%s*/%s*(%d+)")
   have, need = tonumber(o.numFulfilled) or tonumber(have) or 0, tonumber(o.numRequired) or tonumber(need) or 1
   local n = math.max(1, need - have)
-  if not e or o.type == "event" then return VISIT end
+  if not e or o.type == "event" or e.deed == "talk" then return VISIT end
+  if e.deed then return math.min(MAXWORK, n * PICK) end
   if e.kind == "object" then return math.min(MAXWORK, n * PICK) end
   local Fm = NS.Farm
   local kill = Fm and Fm.Pace and Fm.Pace() or 60
@@ -1119,9 +1136,9 @@ function R.QuestNodes(qid, here, nodes, elsewhere, unknown, free)
       if not seen[same] then
         seen[same] = true
         local ek = e.kind == "npc" and "npc" or e.kind
-        local n = want[ek] and want[ek][id] or USUAL[ek] or 1
+        local n = want[ek] and want[ek][id] or (e.deed and 1) or USUAL[ek] or 1
         if kind == "monster" and e.alt and e.alt ~= "" and not want.npc[id] then n = 1 end -- (a place or a deed, not a kill list)
-        local label = (e.alt and e.alt ~= "" and e.alt) or ((ek == "npc" and "Kill " or ek == "item" and "Get " or "Use ") .. (e.name or "?"))
+        local label = (e.alt and e.alt ~= "" and e.alt) or ((e.deed and ek == "npc" and NS.QuestDB.DEEDWORD[e.deed] or ek == "npc" and "Kill " or ek == "item" and "Get " or "Use ") .. (e.name or "?"))
         Do(kind .. k, EntryPoints(e), label .. (n > 1 and (" x" .. n) or ""), { text = "", numFulfilled = 0, numRequired = n, type = kind }, e, true)
       end
     end

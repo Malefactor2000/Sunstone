@@ -537,7 +537,7 @@ local function MerchantCount()
   return 0
 end
 
--- (item ID, copper, items per purchase) of the vendor's i-th item; the modern client has C_MerchantFrame.GetItemInfo
+-- (item ID, copper, items per purchase, how many are left: nil when it never runs out) of the vendor's i-th item; the modern client has C_MerchantFrame.GetItemInfo
 local function MerchantItem(i)
   local id
   if GetMerchantItemID then
@@ -551,11 +551,11 @@ local function MerchantItem(i)
   local CM = C_MerchantFrame
   if CM and CM.GetItemInfo then
     local ok, t = pcall(CM.GetItemInfo, i)
-    if ok and type(t) == "table" then return id, t.price, t.stackCount end
+    if ok and type(t) == "table" then return id, t.price, t.stackCount, t.numAvailable end
   end
   if GetMerchantItemInfo then
-    local ok, _, _, price, per = pcall(GetMerchantItemInfo, i)
-    if ok then return id, price, per end
+    local ok, _, _, price, per, left = pcall(GetMerchantItemInfo, i)
+    if ok then return id, price, per, left end
   end
   return id
 end
@@ -586,9 +586,10 @@ function Rec.ReadMerchant()
     v = { i = {} }
   end
   local items, n = v.i, Count(v.i)
-  local seen = 0
+  local seen, stock = 0, {}
   for i = 1, math.min(MerchantCount(), 300) do
-    local id, price, per = MerchantItem(i)
+    local id, price, per, left = MerchantItem(i)
+    if type(id) == "number" and type(left) == "number" and left >= 0 then stock[id] = math.floor(left) end
     if type(id) == "number" and id > 0 and (items[id] or n < MAX_VITEMS) then
       local e = { c = type(price) == "number" and price >= 0 and math.floor(price) or 0,
                   n = type(per) == "number" and per >= 1 and math.floor(per) or 1 }
@@ -604,6 +605,7 @@ function Rec.ReadMerchant()
   if seen == 0 then return 0 end
   local r = UnitReaction and UnitReaction("npc", "player")
   v.t, v.r = time(), type(r) == "number" and r or nil
+  v.a = next(stock) and stock or nil -- (never shared: it changes by the hour)
   vend[npc] = v
   return seen
 end

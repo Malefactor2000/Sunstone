@@ -270,10 +270,10 @@ function S.MapRects()
 end
 
 -- At logout the game has already let go of most character data (money, XP, professions, gear, bags and
--- position read as 0 or empty), so a logout snapshot keeps those from the last full one.
+-- position read as 0 or empty), so a logout snapshot takes those from what was last read in play (S.Keep), then from the last snapshot.
 local KEEP_TABLES = { "gear", "bags", "skills", "quests", "position", "talents", "completedQuests", "rep", "pvp" }
 local KEEP_NUMBERS = { "money", "xp", "xpMax", "restedXP", "favor", "talentPointsSpent", "talentPointsUnspent" }
-function S.Merge(s, old)
+function S.Merge(s, old, live)
   if type(old) ~= "table" then return s end
   for _, f in ipairs(KEEP_TABLES) do
     if (s[f] == nil or (type(s[f]) == "table" and next(s[f]) == nil)) and type(old[f]) == "table" and next(old[f]) ~= nil then
@@ -281,7 +281,8 @@ function S.Merge(s, old)
     end
   end
   for _, f in ipairs(KEEP_NUMBERS) do
-    if (s[f] == nil or s[f] == 0) and type(old[f]) == "number" and old[f] > 0 then s[f] = old[f] end
+    -- (a 0 that was read in play is a real 0: nothing older replaces it)
+    if (s[f] == nil or s[f] == 0) and type(old[f]) == "number" and old[f] > 0 and not (live and live[f]) then s[f] = old[f] end
   end
   if (s.zone == nil or s.zone == "") and old.zone then s.zone, s.subzone = old.zone, old.subzone end
   return s
@@ -300,11 +301,25 @@ local function FillQuests(s)
   end
 end
 
+-- What the logout can't read any more, read while you play: until 2.8.4 a logout kept the gear, bags, skills and money of the last
+-- /sun sync, however old (a hunter's saved gear was three levels behind).
+function S.Keep()
+  local k = { gear = Gear(), bags = Bags(), skills = Skills(), rep = S.Reputation(), pvp = S.PvP(), completedQuests = S.Completed(),
+              money = GetMoney(), xp = UnitXP("player"), xpMax = UnitXPMax("player"),
+              restedXP = GetXPExhaustion and GetXPExhaustion() or 0, favor = Favor() }
+  local ranks, spent = NS.Talents.Read()
+  if ranks then
+    k.talents, k.talentPointsSpent = ranks, spent
+    k.talentPointsUnspent = math.max(0, UnitLevel("player") - 9) - spent
+  end
+  S.live = k
+end
+
 function S.Save(atLogout)
   local s = S.Build()
   if atLogout then FillQuests(s) end
   local key = (s.name or "?") .. "-" .. (s.realm or "?")
-  if atLogout then s = S.Merge(s, NS.db.snapshots[key]) end
+  if atLogout then s = S.Merge(S.Merge(s, S.live), NS.db.snapshots[key], S.live) end
   NS.db.snapshots[key] = s
   NS.db.lastSnapshot = key
   if not S.rectsDone then
@@ -320,6 +335,10 @@ end
 -- Keep a light snapshot on every logout too, so the helper is never far behind.
 function S:Init()
   NS.On("QUEST_LOG_UPDATE", function() NS.Debounce("quest log kept", 20, S.KeepQuests) end)
+  for _, ev in ipairs({ "PLAYER_ENTERING_WORLD", "PLAYER_EQUIPMENT_CHANGED", "BAG_UPDATE_DELAYED", "PLAYER_MONEY", "PLAYER_XP_UPDATE",
+    "SKILL_LINES_CHANGED", "QUEST_TURNED_IN", "PLAYER_LEVEL_UP" }) do
+    NS.On(ev, function() NS.Debounce("character kept", 5, S.Keep) end)
+  end
   NS.On("PLAYER_LOGOUT", function() NS.Safe("snapshot", S.Save, true) end)
   -- remember where you are as you move between areas, so a logout snapshot still has a position
   for _, ev in ipairs({ "PLAYER_ENTERING_WORLD", "ZONE_CHANGED", "ZONE_CHANGED_NEW_AREA", "ZONE_CHANGED_INDOORS" }) do

@@ -101,6 +101,19 @@ local function Kills(p)
   return n <= 1 and "every time" or string.format("about %s kills on average", BreakUpLargeNumbers and BreakUpLargeNumbers(n) or n)
 end
 
+-- The dungeon a creature lives in, or nil: the database files a dungeon's creatures under the dungeon's own area (one with
+-- no map of its own), while a creature out in the world has map spots instead.
+function C.Inside(npc)
+  local s = E.Q and E.Q("Npc", npc, "spawns")
+  if type(s) ~= "table" or not (C_Map and C_Map.GetAreaInfo) then return nil end
+  for area in pairs(s) do
+    if type(area) == "number" and area > 0 then
+      local ok, n = pcall(C_Map.GetAreaInfo, area)
+      if ok and type(n) == "string" and n ~= "" then return n end
+    end
+  end
+end
+
 -- Rows for an item's drops: the best for you first (chance, the time a kill takes, how far), a note for world drops
 function C.DropRows(item, extra, max)
   local list, total, lo, hi = C.Drops(item, extra)
@@ -111,6 +124,10 @@ function C.DropRows(item, extra, max)
     local kill = 60
     if Fm and Fm.KillTime then local ok, t = pcall(Fm.KillTime, d.npc); if ok and type(t) == "number" then kill = t end end
     d.place, d.mins = p, (mins or 60) + (d.p and kill / d.p / 60 or 600)
+    if not p then -- no spot on a map: maybe it lives in a dungeon, which beats a spot nobody knows
+      d.inside = C.Inside(d.npc)
+      if d.inside then d.mins = 90 + (d.p and kill / d.p / 60 or 400) end
+    end
     local _, a = pcall(function() return Lib().Npc.Get(d.npc, "minLevel") end)
     d.lvl = type(a) == "number" and a or nil
     if d.lvl and d.lvl > L + 4 then d.mins = d.mins + 5000 end
@@ -125,7 +142,9 @@ function C.DropRows(item, extra, max)
     if c ~= "" then bits[1] = c:gsub("^%l", string.upper) .. (d.lvl and d.lvl > L + 4 and " (too high for you yet)" or "") end
     if d.p then bits[#bits + 1] = Kills(d.p):gsub("^%l", string.upper) .. (d.from and (", by " .. d.from) or "")
     else bits[#bits + 1] = "How often isn't known yet" end
-    if d.place then bits[#bits + 1] = E.PlaceText(d.place) else bits[#bits + 1] = "Where it lives isn't recorded (often inside a dungeon)" end
+    if d.place then bits[#bits + 1] = E.PlaceText(d.place)
+    elseif d.inside then bits[#bits + 1] = "Lives in " .. d.inside
+    else bits[#bits + 1] = "Where it lives isn't recorded (often inside a dungeon)" end
     rows[#rows + 1] = E.At({ t = "Drops from " .. E.NpcName(d.npc) .. (d.p and ("  " .. C.Percent(d.p)) or ""), d = table.concat(bits, ".\n") }, d.place)
     rows[#rows].mins = d.mins
   end
@@ -218,6 +237,43 @@ function C.Owned(e, mount, toy)
   if not toy and Companions()[Plain(e.n)] then return true, "journal" end
   return false
 end
+-- What the game's own Pet or Mount Journal says about where it comes from (Blizzard's source line, the one Retail's journal shows),
+-- or nil when the client has none. Read from the game itself, so it covers pets nobody has written up yet.
+local function Clean(s)
+  if type(s) ~= "string" then return nil end
+  s = s:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|n", "\n"):gsub("|T.-|t", ""):gsub("^%s+", ""):gsub("%s+$", "")
+  return s ~= "" and s or nil
+end
+function C.GameSource(e, mount)
+  if mount then
+    if not (C_MountJournal and C_MountJournal.GetMountFromItem and C_MountJournal.GetMountInfoExtraByID) then return nil end
+    local ok, mid = pcall(C_MountJournal.GetMountFromItem, e.id)
+    if not ok or type(mid) ~= "number" then return nil end
+    local r = { pcall(C_MountJournal.GetMountInfoExtraByID, mid) }
+    return r[1] and Clean(r[4]) or nil, r[1] and Clean(r[3]) or nil
+  end
+  if not (C_PetJournal and C_PetJournal.GetPetInfoByItemID) then return nil end
+  local r = { pcall(C_PetJournal.GetPetInfoByItemID, e.id) }
+  if not r[1] then return nil end
+  return Clean(r[6]), Clean(r[7]) -- (its source line, then its description)
+end
+-- Keeps what the journal says about every pet and mount in the saved file, so new ones can be worked out between sessions.
+function C.SaveGameSources()
+  if not NS.db then return end
+  local out, n = {}, 0
+  for _, key in ipairs({ "pets", "mounts" }) do
+    for _, e in ipairs(List(Src()[key])) do
+      local src, desc = C.GameSource(e, key == "mounts")
+      if src or desc then out[e.id] = { src, desc }; n = n + 1 end
+    end
+  end
+  NS.db.gameSources = out
+  return n
+end
+function C:Init()
+  C_Timer.After(15, function() NS.Safe("journal sources", C.SaveGameSources) end)
+end
+
 function C.Mark(e, on)
   NS.cdb.got = type(NS.cdb.got) == "table" and NS.cdb.got or {}
   NS.cdb.got[e.id] = on
@@ -340,6 +396,8 @@ function C.Page(e, mount, toy)
   rows[#rows + 1] = { h = "How to get it" }
   local n0 = #rows
   if e.note then rows[#rows + 1] = { t = e.note, still = true } end
+  local gsrc, gdesc = C.GameSource(e, mount)
+  if gsrc then rows[#rows + 1] = { t = "The game's own journal says", d = gsrc .. (gdesc and ("\n\"" .. gdesc .. "\"") or ""), still = true } end
   local said = E.Report and E.Report(e.id)
   if said then rows[#rows + 1] = { t = "What players say", d = said, still = true } end
   -- the spots the note names (Map shows it with you, Go points the arrow): { map, x, y (0-100), what }
@@ -369,7 +427,29 @@ function C.Page(e, mount, toy)
     local qr = E.QuestRoute(qid)
     rows[#rows + 1] = E.At({ t = "Quest: " .. E.QuestName(qid), d = qr and qr.d or nil, q = nil }, qr and qr.place)
   end
-  if e.craft then rows[#rows + 1] = { t = string.format("Made with %s %d", e.craft[1], e.craft[2]), d = "See Professions, Find a recipe." } end
+  if e.craft then
+    local rank = E.Skill and E.Skill(e.craft[1])
+    rows[#rows + 1] = { t = string.format("Made with %s %d", e.craft[1], e.craft[2]),
+                        d = rank and string.format("You have %s %d.", e.craft[1], rank) or "See Professions, Find a recipe." }
+    -- the recipe it takes, and its best source (click it for every way to get it)
+    for _, r in ipairs(E.Made and E.Made(e.id) or {}) do
+      if r.prof == e.craft[1] and r.ri and not r.st then
+        local P = NS.Professions
+        if P and P.Known and P.Known(r) then
+          rows[#rows + 1] = { t = "Recipe: " .. (r.rn or E.ItemName(r.ri)), i = r.ri, d = "You know it.", good = true }
+        else
+          local ok, src = pcall(E.RecipeSources, r)
+          local s = ok and src and src[1]
+          local first = s and s.d and s.d:match("^[^\n]+")
+          local inside = s and s.d and s.d:match("\n(Lives in [^\n]+)") -- the dungeon it drops in, when that's how
+          rows[#rows + 1] = E.At({ t = "Recipe: " .. (r.rn or E.ItemName(r.ri)), i = r.ri,
+                                   d = (s and (s.label .. (first and first ~= "" and ("\n" .. first) or "") .. (inside and ("\n" .. inside) or "") .. "\n") or "")
+                                     .. "Click it for every way to get it." }, s and s.place)
+        end
+        break
+      end
+    end
+  end
   if e.d or List(Src().rate)[e.id] or List(Src().chest)[e.id] or List(Src().inside)[e.id] or (NS.Community and NS.Community.Sources(e.id)[1]) then
     for _, r in ipairs((C.DropRows(e.id, e.d, 6))) do rows[#rows + 1] = r end
   end

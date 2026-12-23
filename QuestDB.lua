@@ -344,6 +344,20 @@ function NS.Quests()
   libs[key] = lib
   return lib
 end
+-- What a step wants with someone (k = 1) or something (k = 2) that isn't a kill: "talk", "find" (free, follow, heal, use...) or nil.
+-- Questie says so by the icon it gives the step (the third value; in our own data that's how many, so only Questie's is asked).
+-- The game's log calls these steps an "event", not a creature: without this nothing ties them to the one they mean
+-- (The Glowing Shard, 2026-12-20: ask Sputtervalve, and the route had no idea where).
+local DEED = { [3] = "find", [5] = "talk", [17] = "find" }
+function QD.Deed(qid, k, id)
+  local L = QD.Questie()
+  if not L then return nil end
+  local ok, o = pcall(L.Quest.Get, qid, "objectives")
+  for _, e in pairs(ok and type(o) == "table" and type(o[k]) == "table" and o[k] or {}) do
+    if type(e) == "table" and e[1] == id then return DEED[e[3] or 0] end
+  end
+end
+QD.DEEDWORD = { talk = "Talk to ", find = "Find " }
 -- Questie tells us when its database is ready; without it ours is ready at once
 function NS.QuestsReady(fn)
   if Questie and Questie.API and Questie.API.RegisterOnReady then Questie.API.RegisterOnReady(fn) else C_Timer.After(6, fn) end

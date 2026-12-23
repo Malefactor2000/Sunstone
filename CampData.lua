@@ -55,17 +55,21 @@ outdoors = {95998,96101,96604,96605,96606,96607,96608},
 bag = {item=211527,last=79976,what="Lie in it while you rest: 1% more experience a minute, up to 3%, for two hours. An hour before you can use it again. It adds to the camp's own buffs."},
 -- a word on how, for quests that need it
 tips = {
-[79007]="The burned scouting tower just south of Camp Taurajo: click the remains. The note sends you across the sea to the Alexston Farmstead in Westfall. Horde's way there: the zeppelin from Orgrimmar to Grom'gol, then swim north along the coast.",
+[79007]="The burned scouting tower just south of Camp Taurajo: click the remains. The note sends you across the sea to the Alexston Farmstead in Westfall. Horde's way there: the zeppelin from Orgrimmar to Grom'gol, then straight from the zeppelin tower into the sea and swim north to Westfall, no need to cross Stranglethorn. Stay well off the shore: crocolisks there still reach you. Where you pass between two islands, keep to the right; the enemies by the dungeon on the left will catch you (a player's route, done more than once).",
 [79008]="Wreckage at the Alexston Farmstead: click the remains. The note sends you to the southern Barrens. Alliance's way there: by road to Booty Bay, then the boat to Ratchet.",
 [79192]="Click the plank nailed up beside the second remains.",
 [79980]="The litter lies in a camp in the hills past Sun Rock Retreat; the mound of dirt is a short way further up from it.",
-[79974]="The figurine is on a ledge on the face of Stonewrought Dam: from the top, jump down by the waterfall onto it. Dam guards around level 30 stand near, hostile if you're Horde.",
+[79974]="The figurine is on a ledge on the face of Stonewrought Dam: from the top, jump down by the waterfall onto it. Dam guards around level 30 stand near, hostile if you're Horde. One hitting you can flag you for PvP even on a Normal realm, so Alliance players can attack you for the next few minutes (players report it; it happened to one at this dam). The graveyard at Thelsamar is safe for Horde to come back at, a player says. Coming by Riverglades? Stay off the road to Rog'mar: a camp of raiders far above your level lines it, and the graveyard there only lets you out that way (a player's find).",
 [79975]="From the Hillsbrad side follow Thoradin's Wall to a gap with a broken small cart. Two jumps have to be just right: from the cart up onto the wall, then up the wall to the walkway where the bag is. It can take a few tries.",
 [79976]="Click the rolled-up satchel next to the bag.",
 [96260]="The silk is on the Gloomrise spiders (levels 27-29) north of Skywatcher Plateau, about 34, 12. Worth it for the reward: you choose a Spidersilk Sack or a Spidersilk Pouch, and players report one of them is a 10-slot reagent bag (the window shows which). A Crystal Thread Cloak comes with it.",
 [93197]="Innkeeper Vizzie is in Everlook, Winterspring, about 61.4, 38.8. Vizzie's next quest, killing yetis, pays an 18-slot bag and a trinket that makes you run and swim faster.",
 -- The Fate of a Loved One, Zephras Isle (a player's own find, 6 December 2026)
+[6981]="Ask Sputtervalve in Ratchet, about 63.0, 37.2, about the shard first. Falla Sagewind won't take it until you have.",
 [94897]="The heirloom is in the hand of Resaan Nimbuswalker's dead body, about 57.1, 29.4 in the Ruins of Ban'aethal: loot him. The Abandoned Belongings box right beside him doesn't have it. Back to Ealaane Nimbuswalker, about 66.0, 74.3.",
+-- the Dawn Waker secret's first quests (the whole chain is in GuideData, Forever's systems)
+[93161]="Use the Night Watchman's Torch (from An Unfortunate End, Duskwood) at the hilt while Altairus is away from it. Wear the Ancient Heirloom ring. Keep the hilt: the Dawn Waker secret needs it to the end. Every step is in the Guide tab, Forever's systems.",
+[97029]="Ealaane needs an Ancient Skyborne Blade (level 8). It can be at 48.9, 72.7; 47.6, 71.9; 50.5, 44.4; 59.9, 82.2 or 66.3, 43.2. Keep Eluvi'ana and the ring: the Dawn Waker secret needs both to the end. Every step is in the Guide tab, Forever's systems.",
 -- the Red Bag chain (16-slot bag; Season of Discovery's warrior Shockwave quests, open to every class on Forever), from Wowhead's guide
 [84135]="Click the Half-Buried Mech on the south coast of Tanaris, about 59.2, 91.5, twice: once to take the quest, once to finish it. You get a Guided Buoyancy Accelerant.",
 [84137]="Look out to sea for a lighthouse, drink the Guided Buoyancy Accelerant and swim toward it. Where the fatigue zone starts a small island comes into view: swim straight at it. Sebastian Jurgens is there.",

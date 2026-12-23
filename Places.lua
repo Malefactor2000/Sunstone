@@ -111,6 +111,14 @@ local function Index()
   return index
 end
 
+-- "arrows" -> "arrow", "pouches" -> "pouch", "berries" -> "berry" (the last word); nil: nothing to take off
+function Pl.One(q)
+  if #q < 4 or q:find("ss$") or not q:find("s$") then return nil end
+  if #q > 5 and q:find("ies$") then return (q:gsub("ies$", "y")) end
+  if q:find("[cs]hes$") or (q:find("xes$") and not q:find("axes$")) or q:find("sses$") then return (q:gsub("es$", "")) end
+  return (q:gsub("s$", ""))
+end
+
 -- places by that name, best first: { { name, kind, m, x, y (0-100), score } }
 function Pl.Find(q, most)
   q = Plain(q or "")
@@ -168,7 +176,7 @@ local GROUPS = { -- kind, heading, how many are shown
 }
 local LOOSE = { item = true, npc = true, object = true } -- (thousands of these: a letter off is only tried when nothing else is found)
 local TABS = {
-  { "Grind spots, XP an hour", "grind" }, { "Gold: ways to make gold, farm spots", "gold" }, { "Your bags: can I sell this?", "gold", "goldMode", "bags" }, { "Auction House, vendor flips", "gold" },
+  { "Grind spots, XP an hour", "grind" }, { "Gold: ways to make gold, farm spots", "gold" }, { "Buy from a vendor, resell on the Auction House", "gold", "goldMode", "farm" }, { "Your bags: can I sell this?", "gold", "goldMode", "bags" }, { "Auction House, vendor flips", "gold" },
   { "Route, XP run, quest route", "route" }, { "Talents, talent plan", "talents" }, { "Gear upgrades", "upgrades" }, { "Enchants for your gear", "upgrades", "gearMode", "enchants" }, { "Item sets", "upgrades", "gearMode", "sets" },
   { "Professions, crafting", "prof" }, { "New recipes in Forever, new patterns", "prof", "profMode", "forever" }, { "Campsite, campfire, camp objects", "guide", "guideMode", "camp" }, { "Shopping list, crafting list", "prof", "profMode", "list" }, { "Reputation", "factions" }, { "Honor, battlegrounds, PvP", "factions", "factionMode", "honor" }, { "Library Books, librarian: where to hand in books", "factions", "factionMode", "books" },
   { "Hunter pet planner", "class", "classMode", "pets" }, { "Macros", "class", "classMode", "macros" }, { "Rotations", "class", "classMode", "rot" }, { "Share your finds", "guide", "guideMode", "share" },
@@ -296,7 +304,11 @@ local function RowOf(e)
   elseif k == "dungeon" or k == "boss" then
     return { t = e.name, d = k == "boss" and ("Boss in " .. e.d.n) or ((e.d.raid and "Raid" or "Dungeon") .. (e.d.loc and ("  ·  " .. e.d.loc) or "")), tex = I .. "INV_Misc_Bone_HumanSkull_01", key = key, page = function() return NS.Dungeons.Page(e.d) end }
   elseif k == "item" then
-    return { t = e.name, i = e.id, d = "Everything about it", key = key }
+    local sold, p, who
+    if NS.Shops then sold, p, who = NS.Shops.SoldBy(e.id) end
+    local row = E.At({ t = e.name, i = e.id, d = sold or "Everything about it", key = key }, p)
+    if p then row.actLabel, row.act = "Show the way", function() Pl.Way(p.m, p.x, p.y, E.NpcName(who)) end end
+    return row
   elseif k == "npc" or k == "object" then
     local p = E.Nearest(E.Points(k == "npc" and "Npc" or "Object", e.id))
     local bits = {}
@@ -350,11 +362,18 @@ function Pl.Elsewhere(q)
   q = Plain(said)
   local rows, words = {}, Words(q)
   if #q < 2 then return rows end
+  local one = Pl.One(q) -- ("arrows" finds Sharp Arrow too)
+  local oneWords = one and Words(one)
   local groups, top = {}, {}
   local function Try(strict, loose)
     for _, e in ipairs(all or {}) do
       if (not loose and not LOOSE[e.kind]) or (loose and LOOSE[e.kind]) then
         local s = Pl.Score(e.low, q, words, strict or (loose and loose ~= "near") or (loose == "near" and e.low:byte(1) ~= q:byte(1) and not e.low:find(" " .. q:sub(1, 1), 1, true)))
+        if one and (not s or s > 1) then
+          local s1 = Pl.Score(e.low, one, oneWords, true)
+          s1 = s1 and (s1 == 0 and 1 or math.max(s1, 2)) -- (what's spelled the way you typed it comes first)
+          if s1 and (not s or s1 < s) then s = s1 end
+        end
         if not s and e.also and #q >= 4 and e.also:find(q, 1, true) then s = 5 end
         if s then
           groups[e.kind] = groups[e.kind] or {}
@@ -368,6 +387,30 @@ function Pl.Elsewhere(q)
   Try(true, "exact")
   -- the quest search knows quests by name, by what they give and teach, by who gives them, and the campsite
   local quests = NS.QuestFind and NS.QuestFind.For and NS.QuestFind.For(said) or {}
+  -- the ones that only have it in the middle of a word (the "arrow" in Darrowshire) come after everything that's really called that
+  local called, inside
+  local function Part(x, w)
+    called, inside = {}, {}
+    local to = called
+    for k = 1, #quests do
+      if quests[k].h then
+        local best, j = 9, k + 1
+        while quests[j] and not quests[j].h do
+          local r = quests[j]
+          local s = not r.still and type(r.t) == "string" and (Pl.Score(Plain(r.t), x, w, true) or 2)
+          if s and s < best then best = s end
+          j = j + 1
+        end
+        to = best == 3 and inside or called
+      end
+      to[#to + 1] = quests[k]
+    end
+  end
+  Part(q, words)
+  if one and #called == 0 then
+    local more = NS.QuestFind and NS.QuestFind.For and NS.QuestFind.For(one) or {}
+    if #more > 0 then quests = more Part(one, oneWords) end
+  end
   if not next(groups) and #quests == 0 then
     Try(false)
     if not next(groups) and #q >= 5 then Try(false, "near") end
@@ -386,7 +429,7 @@ function Pl.Elsewhere(q)
     end
   end
   table.sort(order, function(a, b)
-    local x, y = math.min(a.s, 2), math.min(b.s, 2)
+    local x, y = a.s == 3 and 3 or math.min(a.s, 2), b.s == 3 and 3 or math.min(b.s, 2)
     if a.s >= 5 then x = a.s end
     if b.s >= 5 then y = b.s end
     if x ~= y then return x < y end
@@ -405,8 +448,10 @@ function Pl.Elsewhere(q)
     if #o.l > n and n >= o.g[3] then rows[#rows + 1] = { t = string.format("%d more", #o.l - n), d = "Type a little more to narrow it down.", still = true, dim = true, key = "smore" .. o.g[1] } end
   end
   for _, o in ipairs(order) do if o.s <= 1 then Show(o) end end -- what's called just that comes first
-  for _, r in ipairs(quests) do rows[#rows + 1] = r end
-  for _, o in ipairs(order) do if o.s > 1 then Show(o) end end
+  for _, r in ipairs(called) do rows[#rows + 1] = r end
+  for _, o in ipairs(order) do if o.s > 1 and o.s ~= 3 then Show(o) end end
+  for _, r in ipairs(inside) do rows[#rows + 1] = r end
+  for _, o in ipairs(order) do if o.s == 3 then Show(o) end end
   Pl.best = order[1] and order[1].s or (#quests > 0 and 3) or nil
   return rows
 end

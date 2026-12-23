@@ -1,5 +1,5 @@
 -- Sunstone: more on the game's world map. Flight masters (the ones you haven't learned stand out), boats and zeppelins with where
--- they go, dungeon doors, library books you haven't handed in, and each zone's levels on the continent map. Click a pin for the
+-- they go, dungeon doors, library books you haven't handed in, spirit healers, and each zone's levels on the continent map. Click a pin for the
 -- arrow. Each kind can be switched off (Guide, Settings).
 -- Data: TravelData.lua and Data.lua (OneForAll's, with permission), DungeonData.lua. Information only.
 
@@ -17,6 +17,7 @@ Mp.LAYERS = {
   { "boats", "Boats, zeppelins and the tram", "And where each goes.", true },
   { "doors", "Dungeon and raid doors", "With their levels.", true },
   { "books", "Library Books", "The ones you haven't picked up or handed in (gold; red in the other side's lands).", true },
+  { "spirits", "Spirit healers", "The graveyards where a ghost can come back to life.", true },
   { "levels", "Zone levels", "On the continent map.", true },
 }
 
@@ -348,6 +349,43 @@ local function Levels(pins)
   end
 end
 
+-- Spirit healers: Questie's (the Classic graveyards, and Forever's it knows), plus any you've come back at yourself, kept for
+-- all your characters (Forever's new zones have graveyards no database lists yet). { m, x, y (0-100), mine }
+local HEALERS = { 6491, 278875 } -- "Spirit Healer" in Questie's database
+local function Learned()
+  if not NS.db then return {} end
+  if type(NS.db.healers) ~= "table" then NS.db.healers = {} end
+  return NS.db.healers
+end
+function Mp.SpiritHealers()
+  local E, out = NS.Engine, {}
+  local function Near(m, x, y)
+    for _, s in ipairs(out) do if s.m == m and math.abs(s.x - x) < 1.5 and math.abs(s.y - y) < 1.5 then return true end end
+  end
+  for _, s in ipairs(Learned()) do
+    if type(s) == "table" and s[1] and not Near(s[1], s[2], s[3]) then out[#out + 1] = { m = s[1], x = s[2], y = s[3], mine = true } end
+  end
+  for _, id in ipairs(HEALERS) do
+    local ok, pts = pcall(E.SpawnPoints, E.Q("Npc", id, "spawns"))
+    for _, p in ipairs(ok and pts or {}) do
+      local x, y = p.x * 100, p.y * 100
+      if not Near(p.m, x, y) then out[#out + 1] = { m = p.m, x = x, y = y } end
+    end
+  end
+  return out
+end
+-- Talking to a spirit healer as a ghost brings up the "come back here?" box: where you stand then is a graveyard.
+local function LearnHealer()
+  local p = NS.Engine and NS.Engine.Here()
+  if not p or not p.m then return end
+  local x, y = p.x * 100, p.y * 100
+  local list = Learned()
+  for _, s in ipairs(list) do if s[1] == p.m and math.abs(s[2] - x) < 1.5 and math.abs(s[3] - y) < 1.5 then return end end
+  list[#list + 1] = { p.m, math.floor(x * 10 + 0.5) / 10, math.floor(y * 10 + 0.5) / 10 }
+  NS.Debounce("map pins", 2, Mp.Draw)
+end
+Mp.LearnHealer = LearnHealer
+
 function Mp.Draw()
   local pins, T, E = NS.Pins(), NS.Travel, NS.Engine
   if not pins then return end
@@ -397,6 +435,12 @@ function Mp.Draw()
     for _, b in ipairs(NS.Factions2.MissingBooks()) do
       Put(pins, { m = b.m, x = b.x, y = b.y, t = b.n, glyph = "book", color = b.enemy and RED or GOLD, size = 14,
                   lines = { "Library Book" .. (b.where ~= "" and (": " .. b.where) or ""), b.enemy and "In the other faction's territory." or nil } }, PARENT)
+    end
+  end
+  if Mp.On("spirits") and E then
+    for _, s in ipairs(Mp.SpiritHealers()) do
+      Put(pins, { m = s.m, x = s.x, y = s.y, t = "Spirit Healer", icon = "Interface\\Icons\\Spell_Holy_Resurrection", size = 13, least = 3,
+                  lines = { s.mine and "Spirit healer you've talked to." or "Spirit healer." } }, CONT)
     end
   end
   if Mp.On("levels") then Levels(pins) end
@@ -453,12 +497,13 @@ function Mp:Init()
   NS.On("PLAYER_LEVEL_UP", Soon)
   NS.On("TAXIMAP_OPENED", function() C_Timer.After(2, Soon) end)
   NS.On("QUEST_TURNED_IN", Soon)
+  NS.On("CONFIRM_XP_LOSS", function() NS.Safe("spirit healer", LearnHealer) end) -- (a ghost talking to a spirit healer)
 end
 
 for _, l in ipairs(Mp.LAYERS) do
   NS.Setting("On the world map", l[2], l[3], function() return Mp.On(l[1]) end, function(v) Mp.Set(l[1], v) end)
 end
-NS.Command("pins", "[flights|boats|doors|books|levels] - one on or off; no word: the Map markers page (every kind of pin, your stars, hidden ones)", function(rest)
+NS.Command("pins", "[flights|boats|doors|books|spirits|levels] - one on or off; no word: the Map markers page (every kind of pin, your stars, hidden ones)", function(rest)
   rest = (rest or ""):lower()
   for _, l in ipairs(Mp.LAYERS) do
     if l[1] == rest then

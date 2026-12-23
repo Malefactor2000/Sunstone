@@ -953,7 +953,7 @@ end
 -- The nearest spots with this code for your faction, each with its walking time from here (the Nearby page): the three nearest
 -- by line, the quickest on foot wins. secs is nil when no walk is known (another continent, a boat only). Kept a minute per spot.
 local nearCache = {}
-function T.NearestWalk(code)
+function T.NearestWalk(code, spots) -- spots: { { name, m, x, y } } of your own instead of the listed ones (NS.Shops)
   local here = Here()
   if not here then return nil end
   local key = code .. "|" .. Canon(here.m) .. "|" .. math.floor(here.x / 4) .. "|" .. math.floor(here.y / 4)
@@ -961,8 +961,8 @@ function T.NearestWalk(code)
   local c = nearCache[key]
   if c and now - c.t < 60 then return c.r end
   local cand = {}
-  for _, n in ipairs(Load().npcs) do
-    if n.code == code and Friendly(n.side) then
+  for _, n in ipairs(spots or Load().npcs) do
+    if spots or n.code == code and Friendly(n.side) then
       local p = { m = n.m, x = n.x, y = n.y, name = n.name }
       p.wx, p.wy, p.inst = World(n.m, n.x, n.y)
       if p.wx then cand[#cand + 1] = { n = n, p = p, d = Dist(here, p) or math.huge } end
@@ -1052,6 +1052,8 @@ function T.Search(text)
     return rows
   end
   if code then return With(T.Nearest(code, label)) end
+  local ware = NS.Shops and NS.Shops.Match(q) -- arrows, bullets, throwing weapons: who sells them, nearest first
+  if ware then return With(NS.Shops.Rows(ware)) end
   local found = NS.Places and NS.Places.Find(q) or {}
   local best = found[1]
   local function Other(rows, from)

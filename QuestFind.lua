@@ -438,8 +438,10 @@ local function ObjectiveRows(rows, qid, spots)
         local pts = E.Points("Npc", e[1])
         local near = E.Nearest(pts)
         local name = E.NpcName(e[1])
+        local deed = NS.QuestDB.Deed(qid, 1, e[1])
         if Once(name, near) then
-        rows[#rows + 1] = E.At({ t = Count(1, e) .. (type(e[2]) == "string" and e[2] ~= "" and e[2] or name), tex = I .. "INV_Misc_Bone_Skull_02",
+        rows[#rows + 1] = E.At({ t = Count(1, e) .. (type(e[2]) == "string" and e[2] ~= "" and e[2] or (deed and NS.QuestDB.DEEDWORD[deed] or "") .. name),
+                                 tex = I .. (deed == "talk" and "INV_Misc_Note_01" or deed and "INV_Misc_Map_01" or "INV_Misc_Bone_Skull_02"),
                                  d = Cap(E.Creature(e[1])) .. (near and ("\nNearest: " .. E.PlaceText(near)) or ""), page = NS.Farm and function() return NS.Farm.CreaturePage(e[1]) end or nil }, near)
         Spot(pts, name)
         end

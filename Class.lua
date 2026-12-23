@@ -365,26 +365,29 @@ local function MacroSpells(text)
   return out
 end
 
-local function MacroRows(rows, list, token)
+local function MacroRows(rows, list, token, role)
   local mine, later = token == Mine(), {}
-  for _, m in ipairs(list or {}) do
+  for _, m in ipairs(list or {}) do if m[4] == role then
     local name, d, text = m[1], m[2], m[3]
     local ok, need = not mine, {}
     if mine then
-      local all = MacroSpells(text)
+      local all, other = MacroSpells(text), false
       if #all == 0 then ok = true end
+      for _, sp in ipairs(all) do if not sp:find(" Stance$") then other = true end end
       for _, sp in ipairs(all) do
-        local have = Have(sp)
-        if have == nil then local lvl = When(token, sp); have = not lvl or lvl <= UnitLevel("player") end
-        if have then ok = true else need[#need + 1] = sp end
+        local have, lvl, talent = Have(sp), When(token, sp)
+        if have == nil then have = lvl ~= nil and lvl <= UnitLevel("player") or (lvl == nil and not talent) end
+        if not have then need[#need + 1] = sp .. (lvl and (" at " .. lvl) or talent and " (a talent)" or "")
+        elseif not (other and sp:find(" Stance$")) then ok = true end -- (having only the stance isn't having the macro)
       end
+      if ok and #need > 0 then d = d .. (d ~= "" and " " or "") .. "|cff7a756cLater: " .. table.concat(need, ", ") .. ".|r" end
     end
     local row = { t = name, d = (d ~= "" and (d .. "\n") or "") .. "|cff" .. NS.HEX.accent .. text .. "|r", actLabel = "Copy", act = function() Cl.Copy(name, text) end, still = true }
     if ok then rows[#rows + 1] = row else
       row.dim, row.t, row.d = true, "|cff7a756c" .. name .. "|r", "|cff7a756cNeeds " .. table.concat(need, ", ") .. "|r"
       later[#later + 1] = row
     end
-  end
+  end end
   return later
 end
 
@@ -461,8 +464,21 @@ local function MacrosPage(token, rows)
       end
     end
   end
-  rows[#rows + 1] = { h = "In the fight" }
-  for _, r in ipairs(MacroRows(rows, d and d.macros, token)) do later[#later + 1] = r end
+  local function Fight(role, title, about)
+    local at = #rows + 1
+    rows[at] = { h = title }
+    if about then rows[at + 1] = about end
+    local top = #rows
+    for _, r in ipairs(MacroRows(rows, d and d.macros, token, role)) do later[#later + 1] = r end
+    if #rows == top then for i = top, at, -1 do rows[i] = nil end end
+  end
+  local function Tank()
+    Fight("tank", "Tanking: fewer keys", { t = "Shift does a second job", d = "If Shift and a number changes your bar's page instead, put these on another key.", still = true })
+  end
+  local tank = token == Mine() and NS.TalentGoal and NS.TalentGoal() == "tank"
+  if tank then Tank() end
+  Fight(nil, "In the fight")
+  if not tank then Tank() end
   rows[#rows + 1] = { h = "For any class" }
   MacroRows(rows, type(_G.SunstoneClass) == "table" and _G.SunstoneClass.general)
   if #later > 0 then

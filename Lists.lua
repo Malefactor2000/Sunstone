@@ -207,6 +207,8 @@ function L.GoldRows()
                           d = string.format("Buy %s, vendor pays %s", NS.Money(f.buy), NS.Money(f.sell)) }
     end
   end
+  -- 1b. what vendors sell for less than it's listed for (Resell.lua)
+  if NS.Resell then NS.Resell.Rows(rows) end
   -- 2. in your bags: worth more on the auction house
   local bags, seen = {}, {}
   for bag = 0, 4 do

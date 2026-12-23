@@ -1045,7 +1045,7 @@ function W.Refresh()
   local status = "Live"
   if tab == "upgrades" then status = NS.Gear.Status() or "Live"
   elseif (tab == "route" and (E().Busy("xp quests") or E().Busy("xp run"))) or (tab == "xp" and E().Busy("xp quests")) or (tab == "grind" and E().Busy("grind spots"))
-    or (tab == "gold" and (E().Busy("farm spots") or E().Busy("drop rates"))) then status = "Working it out..." end
+    or (tab == "gold" and (E().Busy("farm spots") or E().Busy("drop rates") or E().Busy("resell"))) then status = "Working it out..." end
   frame.status:SetText(status)
 end
 

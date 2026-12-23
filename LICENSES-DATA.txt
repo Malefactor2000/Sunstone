@@ -10,6 +10,7 @@ CMaNGOS classic-db: Classic loot tables, prices, quests and where creatures stan
 The numbers of pet skills, pet families, spells and talents, and which 3D model is whose: the game's own files (numbers only; models and pictures
 are shown from the player's own game, none are shipped). A pet's and an ordinary enemy's numbers by level: CMaNGOS classic-db. Which beasts teach the
 bats' and foxes' skills, training points and how many skills a pet can have: Petopia's Forever pages (facts, in our own words).
+What vendors charge (VendorData): the game's own item table (numbers only); which goods were in limited supply in Classic: CMaNGOS classic-db.
 The game's own files: which side creatures are on, where exploring counts, how Blackfathom Deeps' rooms lie, which pictures make up a zone's map (facts and
 file numbers; no pictures are shipped).
 Zone outlines (media, zones): drawn for Sunstone from which zone each patch of the game's own terrain belongs to; shapes only.
