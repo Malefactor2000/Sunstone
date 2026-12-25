@@ -518,7 +518,7 @@ function C.About(kind)
     { t = TITLE[kind],
       d = kind == "toys" and "Toys are just for fun: use one and it does something (a disguise, a sign, a swarm of bugs, a new look for your "
         .. "campfire). The list is every toy in Forever's own files." or mount and "From level 40 you can ride (60% faster) after learning Riding from your race's riding trainer; epic mounts (100% faster) come at 60. Paladins and "
-        .. "warlocks learn a mount as a class spell." or "Companions follow you around and do nothing else: they're for fun and for collecting." },
+        .. "warlocks learn a mount as a class spell." or "Companions follow you around and do nothing else: they're for fun and for collecting. They're shared by your whole account, Horde and Alliance: get one on any character and they all have it." },
     { t = "Search box above", d = "Type part of a name, a zone, a vendor or \"new\" (new in Forever). All / Missing / Got narrows the list.", still = true },
     { t = "Green ring: you have it", d = "From the game's own list when it has one, from your bags, or marked by you (Got it on its page).", still = true },
     { t = "Your side's only", d = "What only the other side can get isn't listed here, but the big search still finds it, marked Alliance only or Horde only. "

@@ -1,5 +1,30 @@
 # Changelog
 
+## 2.9.3
+
+- Leveling guide: a finished quest was kept off the route when the plan had it for a later step, even with the one who takes it right next to you. Now it shows as soon as handing it in is worth the short walk, and finished quests within about 30 seconds of you come before the route leaves town.
+- Leveling guide: any extra quest you took nearby was added to your step, so taking everything a giver had sent you all over. An extra one now joins only when it pays for the time it adds; the rest wait.
+- New: a note beside a quest giver's window says which of their quests to take now, which to leave, and why (Settings, Leveling guide, Notes at quest givers).
+- New: a note beside the flight map says which point to fly to for your route's next stop, with a star over it on the map, about how long it takes against walking, and anything to hand in or pick up nearby before you go. If walking is better, it says so (Settings, Leveling guide, Where to fly).
+- The leveling guide knows better when to just kill things. It timed your kills with the walks between quests in them, so plain killing looked slower than it is, and quests won even where they paid less. Kills in one spot are now timed apart, for each character, starting from its own class's fights.
+- A killing step names the best camp near you, about how many kills your next level takes, and leads you there.
+- New on the guide's current step: "Kill what's in your way", with the lowest creature level that's worth stopping for at your speed.
+- Fixed: the Grind tab counted at most 60 kills an hour for everyone. It and the gold pages now go by your own character's speed.
+- Fixed: Undercity's ghosts (Lordaeron Citizens) were offered as something to grind.
+- The pets page and the Winter Veil page now say that pets are shared by your whole account, Horde and Alliance (confirmed in game).
+- Fixed: the druid page said forms ignore your weapon's damage. That was Classic. In Forever, Cat and Bear Form hit with your weapon's damage per second, at the form's own speed, and enchants, stones and procs work in form. The gear picks already counted it; Your character now also gets a weapon swap right while you're in a form.
+- Checked against Forever's own files instead of Classic: Earth Shock does interrupt, quivers and ammo pouches do make you shoot faster, and Spirit makes each Life Tap bigger.
+- New on the druid, paladin and shaman pages (Gear): every idol, libram and totem for the ranged slot, what it does, its level and where it comes from.
+- Your character now goes by Forever's numbers where it used Classic's: 15 health for each point of Stamina, hit from your gear counted along with your talents, the game's own chances to miss, and what a point of each stat gives you asked of the game itself.
+- Healing gear that also lists spell damage was counted as more healing than it gives, on Your character and in the upgrade scores of healing builds.
+- Spell and talent numbers are up to date with December's hotfixes, and outdoor enemies hit 20% harder, as they do in the game.
+- The pet planner's health counts the two raises pets got in Forever.
+- Fixed: the Truesilver Conduit takes two Small Radiant Shards, not one, and the Tanning Rack can be made from Leatherworking 125.
+- Herbs take about half as long to gather in the crafting plans: nodes give twice as many since December 17.
+- Learning a weapon costs 10 silver, polearms 1 gold: no longer a guess from Classic.
+- New in the guide: Forever's dungeon rules (five times an hour, experience, grays) and where world buffs reach you.
+- Fixed: Shatterspear trolls were offered as something to grind. They give no experience any more.
+
 ## 2.9.2
 
 - Fixed: about 180 quests still had Classic's race limits, though Forever opened most of them: the mage's quests at 10, 15 and 26 for an Orc mage, the Paladin's Tome of Valor, A New Plague. Who may have a quest now comes from the game's own data, with Questie or without.

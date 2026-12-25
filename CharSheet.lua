@@ -2,7 +2,8 @@
 -- how fast health and mana come back in and out of a fight, what each of your spells and attacks does against an enemy of a level you choose, with
 -- your talents and spell power counted. Click a slot to try other gear on (what's in your bags, and the upgrades Sunstone knows): the picture and
 -- every number change. The same is worked out for any upgrade Sunstone shows. Spell and talent numbers are the Forever client's own
--- (CharData.lua); how Intellect, Agility, Spirit, hit and armor work is Classic's rule, corrected by what the game says about you now.
+-- (CharData.lua). What a point of a stat gives is asked of the game (the functions its own character panel uses); hit is the panel's own
+-- table; Stamina is Blizzard's note of 1 December 2026 (15 health a point above 20). Classic's rules only fill in where the game has no answer.
 -- Information only: it never equips, casts or changes anything.
 
 local _, NS = ...
@@ -47,6 +48,12 @@ local SPELL_CRIT = { PALADIN = { 14.77, 0.65 }, PRIEST = { 10.03, 0.82 }, SHAMAN
 local MANA_TICK = { DRUID = { 0.2, 15 }, HUNTER = { 0.2, 15 }, MAGE = { 0.25, 12.5 }, PALADIN = { 0.2, 15 }, PRIEST = { 0.25, 12.5 }, SHAMAN = { 0.2, 17 }, WARLOCK = { 0.2, 15 } }
 local HEALTH_TICK = { DRUID = { 0.11, 1 }, HUNTER = { 0.43, -5.5 }, MAGE = { 0.11, 1 }, PALADIN = { 0.25, 0 }, PRIEST = { 0.15, 1.4 }, ROGUE = { 0.84, -13 },
                       SHAMAN = { 0.28, -3.6 }, WARLOCK = { 0.12, 1.5 }, WARRIOR = { 1.26, -22.6 } }
+local HP_STA, BREAK = 15, 20 -- health for each point of Stamina above 20 (the first 20 give 1 each): Blizzard, 1 December 2026
+-- What n more points of a stat with a first-20 rule are worth, going up or down from v
+local function Above(v, d, per, first)
+  local function F(x) return math.min(first, x) * 1 + math.max(0, x - first) * per end
+  return F(math.max(0, v + d)) - F(math.max(0, v))
+end
 local CASTER = { MAGE = true, PRIEST = true, WARLOCK = true, DRUID = true, SHAMAN = true, PALADIN = true }
 
 ---------------------------------------------------------------------------
@@ -106,7 +113,9 @@ function CS.Live(fresh)
   b, p, n = Call(UnitRangedAttackPower, "player")
   s.rap = N(b) and N(b) + (N(p) or 0) + (N(n) or 0)
   s.mcrit, s.rcrit = N(Call(GetCritChance)), N(Call(GetRangedCritChance))
-  s.hit, s.shit = N(Call(GetHitModifier)) or 0, N(Call(GetSpellHitModifier)) or 0
+  -- hit: what gear's rating gives and what talents and buffs give are two numbers (the game's own character panel adds them the same way)
+  local function Hit(cr, mod) return (N(Call(GetCombatRatingBonus, cr)) or 0) + (N(Call(mod)) or 0) end
+  s.hit, s.rhit, s.shit = Hit(6, GetHitModifier), Hit(7, GetRangedHitModifier or GetHitModifier), Hit(8, GetSpellHitModifier)
   s.haste = N(Call(UnitSpellHaste, "player")) or 0
   s.dodge, s.parry, s.block = N(Call(GetDodgeChance)), N(Call(GetParryChance)), N(Call(GetBlockChance))
   local rest, cast = Call(GetManaRegen)
@@ -115,6 +124,9 @@ function CS.Live(fresh)
   local sm, so = Call(UnitAttackSpeed, "player")
   s.speed, s.speed2 = N(sm), N(so)
   if N(lo) and N(hi) then s.lo, s.hi = lo, hi end
+  -- Cat (1), Bear (5) and Dire Bear Form (8) hit with the weapon's damage a second at the form's own speed (Forever's rule)
+  local form = class == "DRUID" and N(Call(GetShapeshiftFormID))
+  s.form = form == 1 or form == 5 or form == 8 or nil
   if N(olo) and N(ohi) and s.speed2 then s.olo, s.ohi = olo, ohi end
   local rs, rlo, rhi = Call(UnitRangedDamage, "player")
   if N(rs) and rs > 0 and N(rlo) and N(rhi) and rhi > 0 then s.rspeed, s.rlo, s.rhi = rs, rlo, rhi end
@@ -127,10 +139,18 @@ function CS.Live(fresh)
   for _, e in ipairs(s.tal) do
     if e[1] == 133 then s.hpPct = s.hpPct + e[5] / 100 elseif e[1] == 132 and e[2] == 0 then s.manaPct = s.manaPct + e[5] / 100 end
   end
-  -- what a point of Agility and Intellect is worth in critical strikes: the game's own, else Classic's
-  local ag, it = N(Call(GetCritChanceFromAgility, "player")), N(Call(GetSpellCritChanceFromIntellect, "player"))
-  if ag and s.agi and s.agi > 5 and ag > 0 then s.agiCrit = ag / s.agi end
-  if it and s.int and s.int > 5 and it > 0 then s.intCrit = it / s.int; s.intLive = true
+  -- what a point of Agility, Intellect and Strength is worth: asked of the game for ten more than you have, else Classic's
+  local function Ten(fn, stat, have)
+    if not have then return nil end
+    local a, b = N(Call(fn, stat, have)), N(Call(fn, stat, have + 10))
+    return a and b and b > a and (b - a) / 10 or nil
+  end
+  local ag, it = Ten(GetCritChanceFromStat, 2, s.agi), Ten(GetSpellCritChanceFromStat, 4, s.int)
+  if ag then s.agiCrit = ag * 100 end
+  s.strAP, s.agiAP, s.agiRAP = Ten(GetAttackPowerForStat, 1, s.str), Ten(GetAttackPowerForStat, 2, s.agi), Ten(GetRangedAttackPowerForStat, 2, s.agi)
+  local dg = N(Call(GetDodgeChanceFromAttribute))
+  if dg and dg > 0 and s.agi and s.agi > 5 then s.agiDodge = dg * 100 / s.agi end
+  if it then s.intCrit = it * 100; s.intLive = true
   elseif SPELL_CRIT[class] then s.intCrit = 1 / (SPELL_CRIT[class][1] + SPELL_CRIT[class][2] * L) end
   local m = MANA_TICK[class]
   if m and s.rest and s.spi and s.rest > 0 then
@@ -142,6 +162,11 @@ function CS.Live(fresh)
   if h and s.spi then
     s.hpRest = math.max(0, s.spi * h[1] + h[2]) / 2
     s.spiHp = h[1] / 2
+    local own = N(Call(GetHealthRegenFromSpirit)) -- the game's own number, for sitting; a quarter less while standing
+    if own and own > 0 then
+      s.spiHp = s.spiHp * math.max(0.3, math.min(3, own * 0.75 / math.max(0.05, s.hpRest)))
+      s.hpRest, s.hpLive = own * 0.75, true
+    end
     local seen = NS.cdb and type(NS.cdb.regen) == "table" and NS.cdb.regen
     if seen and N(seen.hp) and seen.L == L then s.hpSeen = seen.hp end
   end
@@ -232,11 +257,11 @@ function CS.With(s, d)
     dst[n] = (d[n] or 0) * (s.mult[n] or 1)
     if o[n] then o[n] = o[n] + dst[n] end
   end
-  if o.hp then o.hp = o.hp + (dst.sta * 10 + (d.hp or 0)) * s.hpPct end
-  if o.mana then o.mana = o.mana + (dst.int * 15 + (d.mana or 0)) * s.manaPct end
+  if o.hp then o.hp = o.hp + (Above(s.sta or 100, dst.sta, HP_STA, BREAK) + (d.hp or 0)) * s.hpPct end
+  if o.mana then o.mana = o.mana + (Above(s.int or 100, dst.int, 15, BREAK) + (d.mana or 0)) * s.manaPct end
   if o.armor then o.armor = o.armor + (d.armor or 0) + dst.agi * 2 end
-  local ap = (d.ap or 0) + dst.str * (STR_AP[s.class] or 1) + dst.agi * (AGI_AP[s.class] or 0)
-  local rap = (d.ap or 0) + (d.rap or 0) + dst.agi * (AGI_RAP[s.class] or 0)
+  local ap = (d.ap or 0) + dst.str * (s.strAP or STR_AP[s.class] or 1) + dst.agi * (s.agiAP or AGI_AP[s.class] or 0)
+  local rap = (d.ap or 0) + (d.rap or 0) + dst.agi * (s.agiRAP or AGI_RAP[s.class] or 0)
   if o.ap then o.ap = o.ap + ap end
   if o.rap then o.rap = o.rap + rap end
   -- spell power: the plain kind, a school's own, and talents that turn a stat into it
@@ -252,15 +277,15 @@ function CS.With(s, d)
       o.sp[x[1]] = o.sp[x[1]] + all + (d[x[3]] or 0) + extra
     end
   end
-  o.heal = o.heal + all + (d.heal or 0)
+  o.heal = o.heal + all - (d.sdmg or 0) + (d.heal or 0) -- (healing gear lists its spell damage by itself: that part isn't healing)
   local function Pct(...) local t = 0 for _, k in ipairs({ ... }) do local r = Rating(k); if d[k] and r and r > 0 then t = t + d[k] / r end end return t end
   local crit = Pct("crit")
   for k, v in pairs(o.scrit) do o.scrit[k] = v + crit + Pct("scrit") + dst.int * (s.intCrit or 0) end
   if o.mcrit then o.mcrit = o.mcrit + crit + dst.agi * (s.agiCrit or 0) end
   if o.rcrit then o.rcrit = o.rcrit + crit + dst.agi * (s.agiCrit or 0) end
-  o.hit, o.shit = o.hit + Pct("hit"), o.shit + Pct("hit", "shit")
+  o.hit, o.rhit, o.shit = o.hit + Pct("hit"), (o.rhit or o.hit) + Pct("hit"), o.shit + Pct("hit", "shit")
   o.haste = o.haste + Pct("haste", "shaste")
-  if o.dodge then o.dodge = o.dodge + Pct("dodge") end
+  if o.dodge then o.dodge = o.dodge + Pct("dodge") + dst.agi * (s.agiDodge or 0) end
   if o.parry then o.parry = o.parry + Pct("parry") end
   if o.block then o.block = o.block + Pct("block") end
   local mp = (d.mp5 or 0) / 5
@@ -276,7 +301,13 @@ function CS.With(s, d)
     if not (lo and speed and speed > 0) then return lo, hi, speed end
     local w = d.weapons and d.weapons[slot]
     local a, b = w and w[1], w and w[2]
-    if b and b.w then
+    if s.form and slot == 16 then
+      if w then
+        local function Dps(x) return x and (x.w and CS.Hit(x.w[1], x.w[2], x.w[3]) or x.dps) or 0 end
+        local gain = (Dps(b) - Dps(a)) * speed
+        lo, hi = math.max(0, lo + gain), math.max(0, hi + gain)
+      end
+    elseif b and b.w then
       local ow = a and a.w
       local base = ow and { lo - ow[1], hi - ow[2], ow[3] } or nil
       local perSec = base and (base[1] + base[2]) / 2 / math.max(0.5, speed) or (power and s.ap or 0) / 14
@@ -305,15 +336,18 @@ function CS.Enemy(L)
   return { L = L, hp = e[1], armor = e[2], hit = e[3], speed = e[4] }
 end
 function CS.Reduction(armor, by) return math.max(0, math.min(0.75, armor / (armor + 400 + 85 * by))) end
+-- Chances against an enemy of your level and 1, 2 and 3 above: the game's own character panel (its table, and what its hit and expertise
+-- notes say: 4% of spells and 5% of blows miss an equal, 17% and 8% a raid boss, who dodges 6.5%). Enough hit means never missing.
+local SPELL_MISS, MELEE_MISS = { [0] = 4, 5, 6, 17 }, { [0] = 5, 5.2, 5.4, 8 }
 function CS.SpellHit(you, them, bonus)
-  local d = them - you
-  local h = d >= 3 and 83 - (d - 3) * 11 or 96 - math.max(-3, d)
-  return math.max(1, math.min(99, h + (bonus or 0))) / 100
+  local d = math.max(-3, them - you)
+  local miss = d > 3 and 17 + (d - 3) * 11 or SPELL_MISS[d] or 4 + d
+  return math.max(1, math.min(100, 100 - miss + (bonus or 0))) / 100
 end
 function CS.MeleeHit(you, them, bonus) -- missed, dodged (from behind it's all you have)
-  local d = math.max(0, (them - you) * 5)
-  local miss = d > 10 and 6 + (d - 10) * 0.4 or 5 + d * 0.1
-  local dodge = 5 + d * 0.1
+  local d = math.max(0, them - you)
+  local miss = d > 3 and 8 + (d - 3) * 2 or MELEE_MISS[d]
+  local dodge = 5 + d * 0.5
   return 1 - math.max(0, miss - (bonus or 0)) / 100 - dodge / 100
 end
 
@@ -460,7 +494,7 @@ function CS.Cast(id, e, s, enemy)
   if x.heal > 0 or x.hot > 0 or x.absorb > 0 then
     x.chance = 1
   else
-    x.chance = (phys or (s.class == "HUNTER" and not (x.coef and x.coef > 0))) and CS.MeleeHit(L, them, s.hit) or CS.SpellHit(L, them, s.shit + (select(2, Mod(s, e, 16))))
+    x.chance = (phys or (s.class == "HUNTER" and not (x.coef and x.coef > 0))) and CS.MeleeHit(L, them, s.class == "HUNTER" and s.rhit or s.hit) or CS.SpellHit(L, them, s.shit + (select(2, Mod(s, e, 16))))
   end
   x.less = phys and enemy and x.lo > 0 and CS.Reduction(enemy.armor, L) or 0
   local direct = (x.lo + x.hi) / 2
@@ -573,7 +607,7 @@ function CS.TalentChange(spell, rank)
   if s1.mcrit then s1.mcrit = s1.mcrit + Diff(52) + Diff(290) end
   if s1.rcrit then s1.rcrit = s1.rcrit + Diff(52) + Diff(290) end
   for k, v in pairs(s1.scrit) do s1.scrit[k] = v + Diff(57) + Diff(290) end
-  s1.hit, s1.shit = s1.hit + Diff(54), s1.shit + Diff(55)
+  s1.hit, s1.rhit, s1.shit = s1.hit + Diff(54), (s1.rhit or s1.hit) + Diff(54), s1.shit + Diff(55)
   if s1.dodge then s1.dodge = s1.dodge + Diff(49) end
   if s1.parry then s1.parry = s1.parry + Diff(47) end
   if s1.cast and s1.rest then s1.cast = s1.cast + s1.rest * Diff(134) / 100 end
@@ -792,10 +826,10 @@ function CS.StatRows(s0, s1)
   end
   H("Attributes")
   local about = {
-    str = "Attack power (" .. (STR_AP[cl] or 1) .. " each), and how much a shield blocks.",
+    str = "Attack power (" .. Short(s0.strAP or STR_AP[cl] or 1) .. " each), and how much a shield blocks.",
     agi = "Critical strikes with weapons, dodge, 2 armor each" .. (AGI_RAP[cl] and ", ranged attack power" or "") .. ".",
-    sta = "10 health each. (Out of a fight, health comes back by Spirit; a bigger pool only takes longer to fill.)",
-    int = "15 mana each, spell critical strikes, and how fast weapon skills go up.",
+    sta = "15 health each (the first 20 give 1). Out of a fight, health comes back by Spirit; a bigger pool only takes longer to fill.",
+    int = "15 mana each (the first 20 give 1), spell critical strikes, and how fast weapon skills go up.",
     spi = "How fast mana comes back while you haven't cast for five seconds, and health out of combat.",
   }
   for _, n in ipairs(STATS) do
@@ -827,7 +861,7 @@ function CS.StatRows(s0, s1)
   H("Coming back")
   Add("Health, out of combat", s0.hpRest, s1.hpRest, ps, function()
     T("Health out of combat", C.accent)
-    T(string.format("About %.1f a second from Spirit (Classic's rule for your class), so about %d seconds from empty to full. A third more while sitting.", s1.hpRest, s1.hp and s1.hp / math.max(0.1, s1.hpRest) or 0))
+    T(string.format("About %.1f a second from Spirit%s, so about %d seconds from empty to full. A third more while sitting.", s1.hpRest, s0.hpLive and "" or " (Classic's rule for your class)", s1.hp and s1.hp / math.max(0.1, s1.hpRest) or 0))
     if s0.hpSeen then T(string.format("Measured on you: %.1f a second.", s0.hpSeen), C.good) end
     T("Food and bandages come on top.", C.dim)
   end, 0.005)
@@ -889,7 +923,7 @@ function CS.StatRows(s0, s1)
     Add("Spell hit", s0.shit, s1.shit, pct, function()
       T("Spell hit", C.accent)
       for d = 0, 3 do T(string.format("Level %d enemy: %.0f%% of your spells land", L + d, CS.SpellHit(L, L + d, s1.shit) * 100), C.text, false) end
-      T("Classic's rule; 1% can always miss.", C.dim)
+      T("The game's own numbers. With enough hit you never miss.", C.dim)
     end, 0.005)
     Add("Casting speed", s0.haste, s1.haste, function(v) return string.format("%+.1f%%", v) end, function()
       T("Casting speed", C.accent)
@@ -900,10 +934,11 @@ function CS.StatRows(s0, s1)
   if cl ~= "MAGE" and cl ~= "PRIEST" and cl ~= "WARLOCK" then
     Add("Attack power", s0.ap, s1.ap, int, function() T("Attack power", C.accent); T(string.format("14 of it are 1 damage a second: %.1f a second now.", s1.ap / 14)); More("ap", 14) end)
     Add("Critical", s0.mcrit, s1.mcrit, pct, function() T("Critical strikes", C.accent); T("A critical blow does double."); if s0.agiCrit then T(string.format("%.0f Agility give 1%%.", 1 / s0.agiCrit), C.good) end end, 0.005)
-    Add("Hit", s0.hit, s1.hit, pct, function()
+    local key = cl == "HUNTER" and "rhit" or "hit"
+    Add("Hit", s0[key], s1[key], pct, function()
       T("Hit", C.accent)
-      for d = 0, 3 do T(string.format("Level %d enemy: %.0f%% of your specials land", L + d, CS.MeleeHit(L, L + d, s1.hit) * 100), C.text, false) end
-      T("Classic's rule, from behind, with your weapon skill at its best for your level.", C.dim)
+      for d = 0, 3 do T(string.format("Level %d enemy: %.0f%% of your specials land", L + d, CS.MeleeHit(L, L + d, s1[key]) * 100), C.text, false) end
+      T("The game's own numbers for a miss and a dodge, from behind, with your weapon skill at its best for your level.", C.dim)
     end, 0.005)
   end
   local function Swing(name, lo0, hi0, sp0, lo1, hi1, sp1)
@@ -913,6 +948,10 @@ function CS.StatRows(s0, s1)
     Add(name, a, b, ps, function()
       T(name, C.accent)
       T(string.format("%d to %d every %.2f seconds.", lo1, hi1 + 0.5, sp1))
+      if cl == "DRUID" and name == "Main hand" then
+        T(s0.form and "In this form the swing's speed is the form's own: only the weapon's damage per second counts."
+          or "Cat and Bear Form use this weapon's damage per second too, at their own speed (1 and 2.5 seconds).")
+      end
       if name == "Wand" then T("Armor does nothing against a wand.")
       else T(string.format("Against an ordinary level %d enemy (about %d armor) it's %.1f%% weaker: %.1f a second, before misses and critical hits.", enemy.L, enemy.armor, less * 100, b * (1 - less))) end
     end, 0.05)
@@ -1425,7 +1464,8 @@ function CS.Page()
   end
   rows[#rows + 1] = { t = "Where the numbers come from", still = true, dim = true,
     d = "Your stats, cast times and costs: the game, right now, with your talents and buffs. Spells, how much of your spell power each gets, and what talents do to them: the Forever client's own files. "
-      .. "What an ordinary enemy of a level has, and how hit, armor, Intellect and Spirit work: Classic's rules, fitted to what the game says about you where it says something. "
+      .. "What a point of a stat gives, and hit: the game's own numbers. Stamina: 15 health a point, as Blizzard made it on December 1. "
+      .. "How armor works, and what an ordinary enemy of a level has: Classic's numbers, with the 20% more damage outdoor enemies got on December 1. "
       .. "Trying gear on leaves out set bonuses, enchants on new gear and effects that only go off now and then; the upgrade scores (the + by a piece) "
       .. "count set bonuses, an effect at what Sunstone judges it's worth to your build." }
   return { title = "Your character", icon = I .. "INV_Chest_Chain_05", rows = rows, sub = "Hover anything for its real numbers. Click a slot to try other gear." }

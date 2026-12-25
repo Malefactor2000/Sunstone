@@ -49,7 +49,7 @@ local function Straight(a, b) return D(a, b) / RUN end
 -- share = its XP as a share of your level, ql = the quest's level, w = extra weight on getting here early }
 ---------------------------------------------------------------------------
 local function Setup(start, nodes, opts)
-  local ctx = { nodes = nodes, start = start, travel = opts and opts.travel or Straight, level = opts and opts.level, n = #nodes, detour = opts and opts.detour, hard = opts and opts.hard or Solver.HARD }
+  local ctx = { nodes = nodes, start = start, travel = opts and opts.travel or Straight, level = opts and opts.level, n = #nodes, detour = opts and opts.detour, handy = opts and opts.handy, hard = opts and opts.hard or Solver.HARD }
   local ids, spots = {}, { [0] = start }
   local K = 0
   for i, nd in ipairs(nodes) do
@@ -393,6 +393,8 @@ function Solver.PullReady(ctx, order, cand)
       for x = 1, #order do pos[order[x]] = x end
       local first = 0
       for _, d in ipairs(ctx.nodes[i].deps or {}) do first = max(first, pos[d]) end
+      local handy = ctx.handy and ctx.nodes[i].ready -- (finished, with its taker close by: before you leave, at the best moment of this visit)
+      local hj, hc, hd
       for j = first, k - 2 do
         local a = j > 0 and ids[order[j]][cand[order[j]]] or 0
         local b = ids[order[j + 1]][cand[order[j + 1]]]
@@ -404,12 +406,19 @@ function Solver.PullReady(ctx, order, cand)
         end
         local limit = ctx.nodes[i].ready and max(Solver.SMALL_DETOUR, min(120, Solver.DETOUR_SHARE * leg)) or Solver.SMALL_DETOUR / 2
         if ctx.detour then limit = min(limit, ctx.detour) end
-        if bd and bd <= limit then
+        if handy then
+          if bd and bd <= ctx.handy and (not hd or bd < hd - 1) then hj, hc, hd = j, bc, bd elseif hd and (not bd or bd > ctx.handy) then break end
+        elseif bd and bd <= limit then
           table.remove(order, k)
           cand[i] = bc
           table.insert(order, j + 1, i)
           break
         end
+      end
+      if hj then
+        table.remove(order, k)
+        cand[i] = hc
+        table.insert(order, hj + 1, i)
       end
     end
     k = k + 1
@@ -988,6 +997,9 @@ local HANDIN = 8 -- seconds at whoever takes the quest
 -- The leveling guide and the XP run: the whole round in the least time. Everything a place has is picked up, the area done, and it's all
 -- handed in together; an earlier hand-in isn't worth a walk of its own (only enough to settle a tie, and to empty bags that are nearly full).
 R.CARRY, R.PICKFIRST, R.PASSING, R.HARDER = 0.002, 0.01, 8, 0.1 -- (HARDER: a level above you, as the leveling guide counts it)
+-- ...but one that's finished already, with its taker this many seconds out of the way, is handed in before you leave (the user, 24 December 2026:
+-- sent off for more with "the completion literally a few steps away on the other side of the doorway"): its XP, its bag space, what it opens.
+R.HANDY = 30
 function R.Rounds() return NS.XPRun ~= nil and NS.XPRun.On ~= nil and NS.XPRun.On() and FocusID() == nil and EventFocus() == nil end
 local function Values(q, lists, node, free)
   local xpMax = UnitXPMax and UnitXPMax("player") or 0
@@ -1515,6 +1527,7 @@ end
 -- The Route tab of the Sunstone window shows the route; tell it something changed.
 function R.UpdatePanel()
   if NS.Window and NS.Window.RouteChanged then NS.Safe("window", NS.Window.RouteChanged) end
+  if NS.Giver and NS.Giver.RouteChanged then NS.Safe("flight note", NS.Giver.RouteChanged) end
 end
 
 -- The next stop, for the Route tab: what, where, how far (yards in a straight line) and what comes after.
@@ -1650,7 +1663,7 @@ function R.Improve(from, nodes, opts, order, show)
       for k, o in ipairs(route) do keys[k] = nodes[o.node].key end
       local think = R.THINK + R.THINK_STOP * #nodes
       local r = Solver.Solve(from, nodes, round == 1 and think or think / 2, NowMs,
-                                   { travel = T.Seconds, level = opts.level, detour = opts.detour, hard = opts.hard, warm = keys, yield = E.Yield, stop = Stale })
+                                   { travel = T.Seconds, level = opts.level, detour = opts.detour, handy = opts.handy, hard = opts.hard, warm = keys, yield = E.Yield, stop = Stale })
       if Stale() then return end
       route = r
       local fresh, prev = 0, from
@@ -1700,7 +1713,7 @@ function R.Compute(force)
   local nodes, elsewhere, unknown = R.BuildNodes(from)
   R.Weight(nodes) -- the chosen order: pathing, or XP / rewards first
   local level = UnitLevel("player")
-  local opts = { travel = NS.Travel and NS.Travel.Seconds or nil, level = level, warm = R.lastOrder, detour = R.Rounds() and R.PASSING or nil, hard = R.Rounds() and R.HARDER or nil }
+  local opts = { travel = NS.Travel and NS.Travel.Seconds or nil, level = level, warm = R.lastOrder, detour = R.Rounds() and R.PASSING or nil, handy = R.Rounds() and R.HANDY or nil, hard = R.Rounds() and R.HARDER or nil }
   local order, cost, secs = Solver.Solve(from, nodes, 15, NowMs, opts)
   R.elsewhere, R.unknown = elsewhere, unknown
   R.generation = (R.generation or 0) + 1

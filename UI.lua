@@ -174,6 +174,7 @@ local function StopText(s)
   return (s.node.kind == "turnin" and "Turn in: " .. (q.title or "?"))
     or (s.node.kind == "pickup" and NS.Route.PickText(s)) or s.node.label
 end
+NS.StopText = StopText
 
 -- The route's details live here (it has no window of its own): next stop, then every stop in order.
 -- The route itself stays on the map, minimap and arrow until Route off, whatever windows are open or closed.

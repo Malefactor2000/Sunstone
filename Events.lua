@@ -490,7 +490,7 @@ local function VeilRows(rows)
   rows[#rows + 1] = Thing(21191, "Any level: 5 Winter Veil Cookies.")
   rows[#rows + 1] = Thing(21270, "Any level: 5 Winter Veil Roasts or 5 Winter Veil Eggnogs.")
   rows[#rows + 1] = Thing(21363, "Level 10: a Wand of Holiday Cheer, which makes people around you laugh.", 10)
-  rows[#rows + 1] = Thing(21310, "Level 20: one of the four pets below, about 1 in 4 each. One roll per character: the rest take alts or the Auction House.", 20)
+  rows[#rows + 1] = Thing(21310, "Level 20: one of the four pets below, about 1 in 4 each. One roll per character, but pets are shared by your whole account, Horde and Alliance: any alt's present counts for all of them.", 20)
   for _, id in ipairs(PETS) do rows[#rows + 1] = Thing(id, "Companion pet  ·  in the Gaily Wrapped Present, about 1 in 4", 20) end
   rows[#rows + 1] = Thing(21327, "Level 40: the Mechanical Greench below, and usually (about 9 in 10) 5 Preserved Holly too.", 40)
   rows[#rows + 1] = Thing(21325, "Fights at your side for a few minutes, 3 times. The item itself lasts 10 days.", 40)

@@ -252,6 +252,11 @@ Fm.FROM = FROM
 -- your pace solo near your level: seconds a kill, walking and resting included (the recorder times it)
 function Fm.Pace()
   local L = UnitLevel("player")
+  if NS.LevelGuide then -- this character's own, by its class's fights
+    local secs, k = NS.LevelGuide.CampSecs()
+    local _, n = NS.LevelGuide.FightSecs()
+    if secs then return secs, math.max(k or 0, n or 0) end
+  end
   local p = NS.Recorder and NS.Recorder.Pool and NS.Recorder.Pool("solo", L - 2, L + 1)
   if p and (p.k or 0) >= 20 and (p.t or 0) > 0 then
     return math.max(20, math.min(150, p.t / p.k)), p.k

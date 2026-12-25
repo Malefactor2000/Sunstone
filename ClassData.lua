@@ -83,7 +83,7 @@ openers = {
 } },
 HUNTER = {
 start = {"Auto Shot","Raptor Strike"},
-about = {"Role: damage only, from range with a pet. The fastest class to level alone.","Runs on Mana. Needs ammo, and a pet from level 10 (feed it and keep it happy).","Up close you can't shoot: Wing Clip, Concussive Shot and Strider Kick get you away.","Ammo goes in a quiver (arrows, for bows and crossbows) or an ammo pouch (bullets, for guns). It takes one of your regular bag slots: unlike a warlock's soul bag, it won't fit the reagent bag slot. In Classic it also makes you shoot faster; its tooltip says how much.","Leather, then mail at 40."},
+about = {"Role: damage only, from range with a pet. The fastest class to level alone.","Runs on Mana. Needs ammo, and a pet from level 10 (feed it and keep it happy).","Up close you can't shoot: Wing Clip, Concussive Shot and Strider Kick get you away.","Ammo goes in a quiver (arrows, for bows and crossbows) or an ammo pouch (bullets, for guns). It takes one of your regular bag slots: unlike a warlock's soul bag, it won't fit the reagent bag slot. It also makes you shoot faster; its tooltip says how much.","Leather, then mail at 40."},
 rot = {
 {role="solo",name="Solo and leveling (Beast Mastery)",plan="hunter-beastmastery",l1="One enemy",l2="Several enemies",
 single={{"Hunter's Mark","Before the fight."},{"","Send your pet in and wait for its second Growl before you shoot."},{"Serpent Sting","Then start shooting."},{"Summon Hawk","On cooldown: keep two hawks out."},{"Aimed Shot","On cooldown."},{"Arcane Shot","Only with Mana to spare (30% weaker since December 2026)."},{"Mend Pet","When the pet is hurt."},{"Disengage","If it turns on you."},{"Bestial Wrath/Rapid Fire","Tough enemies."},{"Feign Death","Escape: the enemy forgets you."}},
@@ -193,7 +193,7 @@ multi={{"Magma Totem","On the pack."},{"Fire Nova","On cooldown: your group thre
 },
 macros = {
 {"Shock and swing","","#showtooltip Earth Shock\n/startattack\n/cast Earth Shock"},
-{"Stop and shock","Drops your own cast first. In Classic, Earth Shock also interrupts: check its tooltip.","#showtooltip Earth Shock\n/stopcasting\n/cast [@focus,harm,nodead][] Earth Shock"},
+{"Stop and shock","Drops your own cast first. Earth Shock interrupts, too.","#showtooltip Earth Shock\n/stopcasting\n/cast [@focus,harm,nodead][] Earth Shock"},
 {"Heal under the mouse","Make one per heal.","#showtooltip Lesser Healing Wave\n/cast [@mouseover,help,nodead][help,nodead][@player] Lesser Healing Wave"},
 {"Totems, one button","Press once per totem. Swap in the ones you use.","#showtooltip\n/castsequence reset=combat/15 Strength of Earth Totem, Searing Totem, Mana Spring Totem, Windfury Totem"},
 {"Purge or cure","Enemy: Purge. Friend: Cure Poison.","#showtooltip\n/cast [harm,nodead] Purge; [@mouseover,help,nodead][help,nodead][@player] Cure Poison"},
@@ -237,7 +237,7 @@ openers = {
 } },
 WARLOCK = {
 start = {"Demon Skin","Shadow Bolt"},
-about = {"Role: damage, from range, with a demon to fight for you. The Voidwalker tanks while you solo.","Runs on Mana and Health: Life Tap turns health into Mana, Drain Life turns it back.","Damage over time, fear, and Soul Shards (from Drain Soul) for pets and Healthstones. Cloth.","A soul bag for the shards fits the reagent bag slot, so it costs you none of your regular bags.","Great solo, even against elites, if you let the demon hold them."},
+about = {"Role: damage, from range, with a demon to fight for you. The Voidwalker tanks while you solo.","Runs on Mana and Health: Life Tap turns health into Mana (more a cast with more Spirit), Drain Life turns it back.","Damage over time, fear, and Soul Shards (from Drain Soul) for pets and Healthstones. Cloth.","A soul bag for the shards fits the reagent bag slot, so it costs you none of your regular bags.","Great solo, even against elites, if you let the demon hold them."},
 rot = {
 {role="solo",name="Solo, elites and dungeons (Demonology)",plan="warlock-solo",l1="One enemy",l2="Several enemies",
 single={{"Summon Voidwalker","Send it first and let it Torment two or three times before you start."},{"Searing Pain","From 25: puts Demonic Brand on its target, so its next attacks hit harder. Redo it when used up."},{"Bane of Agony","If it will live through most of it."},{"Corruption","Same."},{"Immolate","On tough ones."},{"","Wand to finish, and let the demon do its work."},{"Drain Life","When you're hurt."},{"Health Funnel","When the demon is."},{"Life Tap","Instead of drinking (it also feeds the demon with Demonic Energies)."},{"Drain Soul","Last seconds: a Soul Shard."}},
@@ -270,7 +270,7 @@ openers = {
 } },
 DRUID = {
 start = {"Healing Touch","Wrath"},
-about = {"Roles: tank (Bear), damage (Cat, or Balance from range) and healer (Restoration). The only class that does all of it.","Each form has its own resource: Bear uses Rage, Cat uses Energy, the rest Mana.","Bear at 10 (class quest), Aquatic 16, Cat 20, Travel 30. Cat can Prowl like a rogue.","Leather. Forms ignore your weapon's damage: look at stats."},
+about = {"Roles: tank (Bear), damage (Cat, or Balance from range) and healer (Restoration). The only class that does all of it.","Each form has its own resource: Bear uses Rage, Cat uses Energy, the rest Mana.","Bear at 10 (class quest), Aquatic 16, Cat 20, Travel 30. Cat can Prowl like a rogue.","Leather. In Cat and Bear Form you hit with your weapon's damage per second, at the form's own speed (Cat every 1 second, Bear every 2.5): a better weapon means a harder hitting cat or bear, and only its speed doesn't matter. Weapon enchants, stones and procs work in form too."},
 rot = {
 {role="solo",name="Solo and leveling (Cat)",plan="druid-feral",l1="One enemy",l2="Several enemies",
 single={{"Mark of the Wild/Thorns","Keep both up."},{"Prowl","Open from it: Ravage, or Shred from behind."},{"Rake","If it will live 9 seconds."},{"Shred","From behind; Claw from the front."},{"Rip","4 or 5 points, if it lives long enough."},{"Ferocious Bite","Otherwise."},{"Shifting Power","Below half Energy, on cooldown."},{"Rejuvenation/Healing Touch","Between fights."},{"Wrath/Moonfire","Before 20, with Bear Form for tough ones."}},

@@ -45,6 +45,8 @@ local STAT = {
   ITEM_MOD_BLOCK_RATING_SHORT = "block", ITEM_MOD_BLOCK_VALUE_SHORT = "bv", ITEM_MOD_HEALTH_SHORT = "hp", ITEM_MOD_MANA_SHORT = "mana",
   ITEM_MOD_WEAPON_SKILL_RATING_SHORT = "wskill",
 }
+-- Healing gear lists "healing by up to X and damage by up to Y": Y is spell damage only, so it's worth nothing to a build that heals
+local DAMAGE_ONLY = "ITEM_MOD_SPELL_DAMAGE_DONE_SHORT"
 local RATING = { crit = 14, hit = 10, scrit = 14, shit = 10 } -- rating points per 1 % (Data.lua has the full list)
 local SAME = { scrit = "crit", shit = "hit", shaste = "haste" } -- a spec's curve may only list the plain one
 
@@ -214,6 +216,7 @@ function U.Stats(link)
   for key, v in pairs(GetStats(link)) do
     local k = STAT[key]
     if k and type(v) == "number" then out[k] = (out[k] or 0) + v end
+    if key == DAMAGE_ONLY and type(v) == "number" then out.sdmg = (out.sdmg or 0) + v end
   end
   return out
 end
@@ -238,6 +241,7 @@ local function Score(link, weights, class, kind)
       elseif kind == "ranged" then w = weights.dpsranged end
     else
       w = k and (weights[k] or weights[SAME[k] or ""])
+      if key == DAMAGE_ONLY and (weights.heal or 0) > 0 then w = nil end
     end
     if w and type(v) == "number" then
       local per = rating[k] or RATING[k]
@@ -255,6 +259,7 @@ function U.StatsScore(stats, weights)
     local pct = key:match("^PCT_(.+)$")
     local k = STAT[pct or key]
     local w = k and k ~= "dps" and (weights[k] or weights[SAME[k] or ""])
+    if (pct or key) == DAMAGE_ONLY and (weights.heal or 0) > 0 then w = nil end
     if w and type(v) == "number" then
       local per = rating[k] or RATING[k]
       total = total + w * (not pct and per and per > 0 and v / per or v)

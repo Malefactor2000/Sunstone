@@ -275,6 +275,8 @@ function E.Huntable(id) -- lowest level, highest level; nil when it isn't someth
   if CRITTERS[fac or 0] or (hi <= 1 and (fac == 7 or fac == nil)) then return nil end -- critters (adders, rats, gazelles)
   local md = type(_G.SunstoneMobs) == "table" and _G.SunstoneMobs.mobs and _G.SunstoneMobs.mobs[id]
   if md and md[4] == 8 then return nil end -- (Classic calls it a critter)
+  if id == 3617 then return nil end -- (Lordaeron Citizens: Undercity's ghosts)
+  if id == 10919 or id == 11196 then return nil end -- (Shatterspear trolls: no experience since Blizzard's hotfix of 10 November 2026)
   if fac == nil and #E.Points("Npc", id) < 3 then return nil end -- props and one-offs Questie knows little about
   return lo, hi
 end
@@ -1421,7 +1423,7 @@ function E.ItemRows(id)
       local m = E.WeaponMaster(sub)
       table.insert(rows, 1, At({ t = "Learn " .. kind .. " first", hot = true, page = nil,
                                  d = (m and ("Weapon master " .. m.name .. ", " .. m.city .. ". " .. PlaceText(m.p)) or "From a weapon master.")
-                                   .. (lvl > UnitLevel("player") and ("\nFrom level " .. lvl .. ".") or "") .. "\nMost weapons cost 10 silver to learn in Classic." }, m and m.p))
+                                   .. (lvl > UnitLevel("player") and ("\nFrom level " .. lvl .. ".") or "") .. "\nIt costs " .. (sub == 6 and "1 gold" or "10 silver") .. " to learn." }, m and m.p))
     elseif kind and not state then
       table.insert(rows, 1, { t = "Your class can't use " .. kind:lower(), hot = true })
     end
@@ -1666,6 +1668,7 @@ end
 function E.FindCamps(done)
   return E.Job("grind spots", function()
     local L = UnitLevel("player")
+    local pace = NS.LevelGuide and NS.LevelGuide.CampSecs() -- (this character's own)
     local kept = E.BuildCamps(function(id, lo)
       if lo > L + 2 or lo < L - 8 then return false end
       local a, b2 = E.Huntable(id)
@@ -1684,12 +1687,12 @@ function E.FindCamps(done)
         mobs[#mobs + 1] = { id = id, n = n, lo = a, hi = b }
       end
       table.sort(mobs, function(a, b) return a.n > b.n end)
-      local kph = math.min(KPH, RESPAWN * c.n)
+      local kph = math.min(pace and 3600 / pace or KPH, RESPAWN * c.n)
       local xph = xp / c.n * kph
-      rows[#rows + 1] = { p = c.p, n = c.n, xph = xph, gph = gn > 0 and gold / gn * kph or nil, trip = c.trip, score = xph * 60 / (60 + c.trip), mobs = mobs }
+      rows[#rows + 1] = { p = c.p, n = c.n, xph = xph, kph = kph, gph = gn > 0 and gold / gn * kph or nil, trip = c.trip, score = xph * 60 / (60 + c.trip), mobs = mobs }
     end
     table.sort(rows, function(a, b) return a.score > b.score end)
-    return { t = time(), level = L, rows = rows }
+    return { t = time(), level = L, rows = rows, pace = pace }
   end, function(res)
     E.cache.camps = res
     if done then done(res) end

@@ -126,7 +126,7 @@ end
 -- Grind
 ---------------------------------------------------------------------------
 local function CampPage(r)
-  local rows = { E.At({ t = E.Where(r.p), d = string.format("%s\nAbout %s XP an hour before rested XP, %d spawns around here.", (E.Far(r.p):gsub("^%l", string.upper)), Comma(r.xph), r.n) }, r.p) }
+  local rows = { E.At({ t = E.Where(r.p), d = string.format("%s\nAbout %s XP an hour before rested XP (a kill every %d seconds%s), %d spawns around here.", (E.Far(r.p):gsub("^%l", string.upper)), Comma(r.xph), math.floor(3600 / r.kph + 0.5), E.cache.camps and E.cache.camps.pace and ", your own speed" or "", r.n) }, r.p) }
   if r.gph then rows[#rows + 1] = { t = "About " .. NS.Money(math.floor(r.gph)) .. " an hour", d = "From what your recorder has seen these creatures drop." } end
   rows[#rows + 1] = { h = "What's here" }
   for i, m in ipairs(r.mobs) do

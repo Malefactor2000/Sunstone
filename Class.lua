@@ -15,6 +15,54 @@ local BIT = { WARRIOR = 1, PALADIN = 2, HUNTER = 4, ROGUE = 8, PRIEST = 16, SHAM
 local DUAL = { ROGUE = 10, WARRIOR = 20, HUNTER = 20 } -- dual wield (the game's class table)
 local ROLE = { solo = "Solo", dps = "Damage", tank = "Tank", heal = "Healer" }
 local RELIC = { PALADIN = "Librams", DRUID = "Idols", SHAMAN = "Totems (the item kind)" }
+-- The relics themselves: { item, level, name, what it does, where: a number = Enchanting skill (it binds to the enchanter who makes it),
+-- "sell" = Enchanting 300 but it can be sold, "pix" = Pix Xizzix in Booty Bay, other text = as it says, nil = not known yet }. What they do is
+-- from the Forever client's own files, December 2026; Season of Discovery's leftovers in those files are left out.
+local RELICS = {
+  DRUID = {
+    { 263411, 16, "Idol of Shifting Tides", "Shapeshifting costs 40 less mana", "A reward of the Aquatic Form quests (Horde and Alliance)" },
+    { 249396, 20, "Mystic Mushroom", "5% more Spirit", 130 },
+    { 249441, 40, "Talons of Wrath", "Wrath sometimes gives 35 mana back", 210 },
+    { 220606, 55, "Idol of the Dream", "Rip lasts 2 seconds longer", 300 },
+    { 272428, 60, "Enraged Idol", "Enrage gives 10 more Rage", "pix" },
+    { 272427, 60, "Howling Idol", "Shifting Power comes back half a second sooner", "pix" },
+    { 272429, 60, "Idol of Synthesis", "Swiftmend comes back 1 second sooner for each of your heals over time on the target", "pix" },
+    { 272430, 60, "Swarming Idol", "Insect Swarm lasts 2 seconds longer", "pix" },
+    { 279250, 60, "Idol of Swiftness", "Swiftmend comes back 3 seconds sooner", "sell" },
+    { 279251, 60, "Idol of the Ursine Twins", "Lacerate has a 4% chance to make Primal Bite ready again", "sell" },
+    { 23197, 60, "Idol of the Moon", "Up to 33 more damage with Moonfire" },
+    { 22399, 60, "Idol of Health", "Healing Touch casts 0.15 seconds faster" },
+    { 23004, 60, "Idol of Longevity", "Healing Touch gives up to 25 mana back" },
+    { 263435, nil, "Mark of Urs'endris", "4% more armor from your items" },
+  },
+  PALADIN = {
+    { 249397, 20, "Tenets of the Silver Hand", "1% more damage to undead", 130 },
+    { 249442, 40, "Libram of Invocation", "Seals cost 5% less mana", 210 },
+    { 228175, 55, "Libram of Holy Alacrity", "Holy Shock makes your next Holy Light faster", 300 },
+    { 272436, 60, "Libram of Economy", "Holy Light costs 5% less mana", "pix" },
+    { 272435, 60, "Libram of Law", "Judgement does 4% more damage", "pix" },
+    { 272434, 60, "Sentinel's Libram", "Swift Judgement comes back 10 seconds sooner", "pix" },
+    { 279248, 60, "Libram of Infusion", "Holy Shock is 6% more often critical", "sell" },
+    { 279247, 60, "Steadfast Libram", "Your shield blocks 15% more while Holy Shield is up", "sell" },
+    { 23203, 60, "Libram of Fervor", "Seal of the Crusader gives 48 more attack power, its judgement 33 more Holy damage" },
+    { 22402, 60, "Libram of Grace", "Cleanse costs 25 less mana" },
+    { 23006, 60, "Libram of Light", "Up to 83 more healing with Flash of Light" },
+  },
+  SHAMAN = {
+    { 263412, 10, "Totem of Charged Flames", "Flame Shock and Lightning Bolt cost 5 less mana", "A reward of the Call of Fire quests" },
+    { 249398, 20, "Polished Driftwood Icon", "8% of your mana regeneration goes on while casting", 130 },
+    { 249443, 40, "Totem of Ancestral Protection", "Grounding Totem comes back 1 second sooner", 210 },
+    { 228176, 60, "Totem of Thunder", "Lightning Bolt is 1% more often critical", 300 },
+    { 272433, 60, "Burning Totem", "Flame Shock lasts 3 seconds longer", "pix" },
+    { 272431, 60, "Tidal Totem", "Healing Wave costs 5% less mana", "pix" },
+    { 272432, 60, "Totem of the Maelstrom", "Lightning Bolt can set off Maelstrom Weapon too, half as often", "pix" },
+    { 279249, 60, "Totem of Urgency", "Lesser Healing Wave is 4% more often critical", "sell" },
+    { 23199, 60, "Totem of the Storm", "Up to 33 more damage with Lightning Bolt and Chain Lightning" },
+    { 22396, 60, "Totem of Life", "Up to 80 more healing with Lesser Healing Wave" },
+    { 23005, 60, "Totem of Flowing Water", "Lesser Healing Wave gives mana back" },
+    { 263436, nil, "Firestorm Totem", "Your totems cost 5% less mana" },
+  },
+}
 local function Icon(token) return "Interface\\Icons\\ClassIcon_" .. NAME[token] end
 
 Cl.MODES = {
@@ -33,6 +81,23 @@ end
 
 local function Data(token) return type(_G.SunstoneClass) == "table" and _G.SunstoneClass[token] or nil end
 local function Mine() return select(2, UnitClass("player")) end
+local PIX = 227853
+local function RelicRows(token, rows)
+  local mine, me = token == Mine(), UnitLevel("player") or 1
+  rows[#rows + 1] = { h = RELIC[token] .. ": what goes in the ranged slot" }
+  for _, r in ipairs(RELICS[token]) do
+    local how, place = r[5], nil
+    if type(how) == "number" then
+      how = "Enchanting " .. how .. ", and only for yourself: it binds to the enchanter who makes it"
+    elseif how == "sell" then
+      how = "Enchanting 300. It can be sold or traded until someone wears it"
+    elseif how == "pix" then
+      how, place = "Pix Xizzix, Booty Bay: 50 Tarnished Undermine Reals (from dungeon bosses near 60, guides say)", E.Nearest(E.Points("Npc", PIX))
+    end
+    rows[#rows + 1] = E.At({ t = r[3] .. (r[2] and "  ·  level " .. r[2] or ""), i = r[1], d = r[4] .. ".\n" .. (how or "Where it comes from isn't known yet") .. ".",
+                             dim = mine and r[2] and me < r[2] or nil }, place)
+  end
+end
 local function Tex(id)
   if not id then return nil end
   for _, fn in ipairs({ C_Spell and C_Spell.GetSpellTexture or false, GetSpellTexture or false }) do
@@ -125,7 +190,7 @@ local function GearPage(token, rows)
       rows[#rows + 1] = { t = a[2], d = lvl > 1 and ("From level " .. lvl .. (mine and me < lvl and " (not yet)" or "")) or "From the start", dim = mine and me < lvl or nil }
     end
   end
-  if RELIC[token] then rows[#rows + 1] = { t = RELIC[token], d = "In the ranged slot" } end
+  if RELIC[token] then rows[#rows + 1] = { t = RELIC[token], d = "In the ranged slot: the list is at the end of this page" } end
   if DUAL[token] then rows[#rows + 1] = { t = "Dual wield", d = "From level " .. DUAL[token], dim = mine and me < DUAL[token] or nil } end
   local start, learn = {}, {}
   for _, sub in ipairs(WEAPONS) do
@@ -143,7 +208,7 @@ local function GearPage(token, rows)
   rows[#rows + 1] = { h = "Weapons from the start" }
   for _, s in ipairs(start) do rows[#rows + 1] = { t = name[s[1]] or "?", d = s[2] } end
   if #start == 0 then rows[#rows + 1] = { t = "Depends on the race: see below" } end
-  if #learn > 0 then rows[#rows + 1] = { h = "Weapons it can learn from a weapon master (about 10 silver each in Classic)" } end
+  if #learn > 0 then rows[#rows + 1] = { h = "Weapons it can learn from a weapon master (10 silver each, polearms 1 gold)" } end
   for _, l in ipairs(learn) do
     local m = E.WeaponMaster(l[1])
     local state = mine and NS.Upgrades.Can(2, l[1])
@@ -159,6 +224,7 @@ local function GearPage(token, rows)
   local no = {}
   for _, sub in ipairs(WEAPONS) do if not u[2][sub] then no[#no + 1] = (name[sub] or "?"):lower() end end
   if #no > 0 then rows[#rows + 1] = { t = "Never", d = table.concat(no, ", "):gsub("^%l", string.upper) .. ".", dim = true } end
+  if RELICS[token] then RelicRows(token, rows) end
 end
 
 ---------------------------------------------------------------------------

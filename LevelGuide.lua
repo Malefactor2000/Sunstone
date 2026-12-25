@@ -31,6 +31,7 @@ end
 
 -- Settings the search outside the game found fastest (tools/guide/search.py): the first is the best over every starting place, the others
 -- each did best somewhere. Your plan is worked out with every one of them and the fastest kept.
+Lg.GRIND = { 0.9, 1.05, 1.2 }
 Lg.TRY = {
   { theta = 0.575, chain = 0.427, wide = 1991, long = 5102, most = 15, save = 0, over = 3, dungeon = 43, gold = 1.131, hubs = 12, grind = 0.737, near = 0.342 },
   { theta = 0.835, chain = 0.312, wide = 2111, long = 5571, most = 17, save = 0, over = 3, dungeon = 23, gold = 1.449, hubs = 13, grind = 0.737, near = 0.243 },
@@ -43,13 +44,70 @@ Lg.TRY = {
 ---------------------------------------------------------------------------
 -- Your own pace: seconds a kill of this character's, alone, against what the plan counts. A newcomer to a level starts from the usual one.
 ---------------------------------------------------------------------------
+Lg.GAP, Lg.EXTRA = 60, 16 -- seconds: the longest between two kills of one stretch; what a kill takes on top of its fight
+local lastKill
 function Lg.Paced(t, k) -- (the recorder tells: seconds of solo play, kills)
   if not NS.cdb then return end
   local L = Level()
   NS.cdb.pace = type(NS.cdb.pace) == "table" and NS.cdb.pace or {}
   local p = type(NS.cdb.pace[L]) == "table" and NS.cdb.pace[L] or { t = 0, k = 0 }
   p.t, p.k = p.t + (t or 0), p.k + (k or 0)
+  if (k or 0) > 0 then -- one kill right after another: what killing in one spot takes, without the walks between quests
+    local now = GetTime()
+    if lastKill and now - lastKill <= Lg.GAP then p.ct, p.ck = (p.ct or 0) + now - lastKill, (p.ck or 0) + 1 end
+    lastKill = now
+  end
   NS.cdb.pace[L] = p
+end
+function Lg.Broke() lastKill = nil end -- (a quest taken or handed in: the next kill isn't part of the same stretch)
+-- Seconds one of your class's fights takes near your level, and how many were timed: your own characters', else what players shared.
+-- One class says nothing about another: a warlock's fights here took 26 to 33 seconds, a mage's 8 to 14 (at lower levels).
+function Lg.FightSecs()
+  local _, class = UnitClass("player")
+  local L, n, s = Level(), 0, 0
+  local kt = NS.Finds and NS.Finds.DB and List(List(List(NS.Finds.DB()).kt)[class]) or {}
+  for l = max(1, L - 3), L do
+    for d = -3, 1 do
+      local e = List(List(kt[l])[d])
+      if type(e[1]) == "number" and type(e[2]) == "number" then n, s = n + e[1], s + e[2] end
+    end
+  end
+  if n >= 10 then return s / n, n end
+  n, s = 0, 0
+  for l = max(1, L - 2), L + 1 do
+    for d = -3, 1 do
+      local secs, k = nil, nil
+      if NS.Community and NS.Community.Fight then secs, k = NS.Community.Fight(class, l, d) end
+      if type(secs) == "number" and type(k) == "number" then n, s = n + k, s + secs * k end
+    end
+  end
+  if n >= 10 then return s / n, n end
+end
+-- Seconds a kill in one spot takes you, walking up, looting and resting included, and how many stretches it's from; nil = not known yet.
+function Lg.CampSecs()
+  if not NS.cdb then return nil end
+  local L, t, k = Level(), 0, 0
+  for l = max(1, L - 3), L do
+    local p = List(List(NS.cdb.pace)[l])
+    if type(p.ct) == "number" and type(p.ck) == "number" then t, k = t + p.ct, k + p.ck end
+  end
+  local fight = Lg.FightSecs()
+  if not fight and k < 15 then return nil end
+  local first = fight and fight + Lg.EXTRA or t / k
+  return max(12, min(150, (t + 15 * first) / (k + 15))), k, fight
+end
+-- Creatures in your way on this step: worth the stop? A fight with the looting and some of the resting, against what the step pays for the time.
+-- -> XP an hour of such kills, the lowest creature level that still beats the step, the step's XP an hour; nil = not known, or they aren't.
+function Lg.InTheWay(c)
+  local fight = Lg.FightSecs()
+  if not c or c.kind ~= "quests" or not fight or (c.secs or 0) <= 0 then return nil end
+  local L, step = Level(), (c.xp or 0) / c.secs
+  local twice = (GetXPExhaustion and GetXPExhaustion() or 0) > 5 * E.KillXP(L, L) and 2 or 1 -- (rested, for more than a few kills)
+  local function Rate(M) return E.KillXP(L, M) * twice / (fight * max(0.45, 1 + 0.07 * (M - L)) + Lg.EXTRA / 2) end
+  if Rate(L) <= step then return nil end
+  local low = L
+  while low > 1 and Rate(low - 1) > step do low = low - 1 end
+  return Rate(L) * 3600, low, step * 3600, twice == 2
 end
 function Lg.PaceFactor()
   local L, t, want = Level(), 0, 0
@@ -59,6 +117,12 @@ function Lg.PaceFactor()
   end
   local prior = 40 * Lv.Pace(L) -- (forty kills' worth of the usual pace, so a lucky few don't count for much)
   return max(0.5, min(1.6, (t + prior) / (want + prior)))
+end
+-- Plain killing in one spot against that: a quest's kills come with looking for the right creatures and walking between them, a camp's don't.
+-- (Checked on a real hour, 23 December: quests gave 10,000 XP an hour of play where the plan said 9,100.)
+function Lg.CampFactor()
+  local camp = Lg.CampSecs()
+  return camp and max(0.4, min(1.3, camp / (Lv.Pace(Level()) * Lg.PaceFactor()))) or nil
 end
 
 ---------------------------------------------------------------------------
@@ -86,7 +150,8 @@ local function You()
   local here = E.Here()
   if not here or not here.wx then return nil end
   local fs = Lv.Facts()
-  local st = { L = Level(), xp = UnitXP and UnitXP("player") or 0, pos = here, done = {}, inlog = {}, shun = {}, ran = {}, fp = {}, money = GetMoney and GetMoney() or 0, pace = Lg.PaceFactor() }
+  local st = { L = Level(), xp = UnitXP and UnitXP("player") or 0, pos = here, done = {}, inlog = {}, shun = {}, ran = {}, fp = {}, money = GetMoney and GetMoney() or 0, pace = Lg.PaceFactor(), camp = Lg.CampFactor(),
+               noGrind = tonumber(Cfg().noGrind) }
   local log = E.Log()
   for id, f in pairs(fs) do
     E.Yield()
@@ -243,6 +308,16 @@ function Lg.Make(keep, done)
       end
     end
     bk = bk or Lg.TRY[1]
+    if best then -- when plain killing takes over: how much depends on how fast you kill, so it's tried on you
+      for _, g in ipairs(Lg.GRIND) do
+        local k = {}
+        for n, v in pairs(bk) do k[n] = v end
+        k.grind = g
+        Use(k)
+        local st = Lv.Simulate(you, { to = to, deep = 1, policy = k.policy, snap = false })
+        if st.L >= to and st.t < best then best, bk = st.t, k end
+      end
+    end
     Use(bk)
     return { st = Lv.Simulate(you, { to = 60, deep = 1, policy = bk.policy }), L = Level(), now = now, you = you }
   end, function(res)
@@ -254,7 +329,7 @@ function Lg.Make(keep, done)
       Refresh()
       return
     end
-    plan = { L = res.L, at = time(), steps = res.steps or {}, to = res.st and res.st.at or {}, snap = res.st and res.st.snap or {}, from = res.you }
+    plan = { L = res.L, at = time(), steps = res.steps or {}, to = res.st and res.st.at or {}, snap = res.st and res.st.snap or {}, from = res.you, kept = res.now ~= nil or nil }
     Lg.zones = nil
     if Cfg().follow and not Cfg().now then Lg.Begin(plan.steps[1]) end
     if done then NS.Safe("leveling guide", done) end
@@ -312,7 +387,7 @@ end
 function Lg.Finished(c)
   if c.kind == "quests" then return Lg.Left(c) == 0 end
   if c.kind == "dungeon" then return Cfg().ran[c.d] ~= nil end
-  if c.kind == "grind" then return Level() >= (c.to or 0) end
+  if c.kind == "grind" then return Level() >= (c.to or 0) or Level() > (c.from or 60) end -- (looked at again every level: by then your speed is known better)
   if c.kind == "train" then return c.doneTrain == true end
   return true
 end
@@ -325,7 +400,45 @@ local function Hold()
   end
   Cfg().held = held
 end
-function Lg.Holds(id) return Lg.Following() and Cfg().held[id] == true end
+-- One more quest on this step's round: does it pay about what the step does? (nil: Sunstone can't tell.) A place on your way costs seconds, one
+-- across the zone minutes; asked for by the user's mage, 24 December 2026: finished quests were left out with their taker through the next
+-- door, and every quest taken along the way sent the route off to do it.
+Lg.PASSING = 25 -- seconds out of the way: always worth it for one that's finished
+function Lg.Pays(id, taken)
+  local c, here, f = Lg.Now(), E.Here(), Lv.Info(id)
+  if not c or not here or not here.wx or not f then return nil end
+  local q, L = E.Log()[id], Level()
+  local left = q and Left(q) or 1
+  local has = (q or taken) and { done = left <= 0, left = left } or nil
+  if left > 0 and (f.elite and not f.cls or f.lvl > L + Lv.K.over) then return false end
+  local seq = { here }
+  for i, s in ipairs(List(R.stops)) do
+    if i > 30 then break end
+    if s.wx and (s.inst == nil or s.inst == here.inst) and s.node and s.node.quest and s.node.quest.id ~= id then seq[#seq + 1] = { wx = s.wx, wy = s.wy, inst = here.inst, m = s.m } end
+  end
+  local secs, xp = Lv.Extra(f, seq, L, Lg.PaceFactor(), has)
+  if not secs then return false end
+  if left <= 0 and secs <= Lg.PASSING then return true, secs, xp end
+  local camp = Lg.CampSecs()
+  local rate = c.kind == "quests" and (c.xp or 0) > 0 and (c.secs or 0) > 0 and c.xp / c.secs or c.kind == "grind" and camp and E.KillXP(L, L) / camp or Lv.Usual(L)
+  return xp / max(20, secs) >= Lv.K.theta * rate, secs, xp
+end
+local near = {} -- { [quest] = { when it was looked at, worth handing in now } }
+local function HandIn(id) -- held for a later step, but finished: handed in now when that's hardly out of your way
+  local q = E.Log()[id]
+  if not q or not R.Finished(q) or Passed(id) or Off(id) then near[id] = nil return false end
+  local n = near[id]
+  if n and (n[2] or GetTime() - n[1] < 4) then return n[2] end -- (once it's on the route it stays there)
+  near[id] = { GetTime(), Lg.Pays(id) == true }
+  return near[id][2]
+end
+function Lg.Holds(id) return Lg.Following() and Cfg().held[id] == true and not HandIn(id) end
+function Lg.Passing() -- you've come by the taker of a finished one: onto the route with it
+  if not Lg.Following() or Lg.Busy() or not NS.cdb.route.enabled then return end
+  for id in pairs(List(Cfg().held)) do
+    if not (near[id] and near[id][2]) and HandIn(id) then Changed() return end
+  end
+end
 function Lg.Free(id, on) -- you switched one on or off yourself: that's how it stays
   local c = Cfg()
   if on and type(c.passed) == "table" then c.passed[id] = nil end
@@ -336,7 +449,7 @@ function Lg.Free(id, on) -- you switched one on or off yourself: that's how it s
 end
 function Lg.Begin(c)
   local cfg = Cfg()
-  cfg.now, cfg.free = c, nil
+  cfg.now, cfg.free, near = c, nil, {}
   if not c then return end
   c.began = time()
   Hold()
@@ -381,7 +494,10 @@ function Lg.Status() -- the route has nothing to show: why
   if not Lg.Following() then return nil end
   local c = Lg.Now()
   if not c then return Lg.Busy() and "The leveling guide is working out your plan..." or nil end
-  if c.kind == "grind" then return "Leveling guide: plain killing pays best here until level " .. c.to .. ". The Grind tab has the camps near you." end
+  if c.kind == "grind" then
+    local r, names, n = Lg.Camp(c)
+    return "Leveling guide: plain killing pays best here until level " .. c.to .. (r and string.format(": %s, about %d kills. Go in the guide leads you there.", names, n) or ". The Grind tab has the camps near you.")
+  end
   local names, log = {}, E.Log()
   for _, id in ipairs(List(c.ids)) do if not Closed(id) then names[#names + 1] = (E.QuestName(id) or "?") .. (log[id] and "" or " (to pick up)") end end
   if #names > 0 then
@@ -396,6 +512,27 @@ function Lg.Status() -- the route has nothing to show: why
   return "Leveling guide: nothing for the route in this step right now. Open the guide to see it."
 end
 function Lg.InStep(id) local c = Lg.Now() return c ~= nil and Has(c.ids, id) end
+-- One a giver has for you: take it now? -> true and what for, or false and why not (Giver.lua shows it)
+function Lg.Advice(id)
+  local c, L = Lg.Now(), Level()
+  if not c then return nil end
+  if X.Never(id) or Off(id) then return false, "you switched it off" end
+  if Has(c.ids, id) then return true end
+  if Has(c.dq, id) then return true, "for a dungeon coming up" end
+  if Has(c.along, id) then return true, "to deliver on a later step" end
+  if List(NS.cdb.route.wantPick)[id] then return true, "you switched it on" end
+  if (c.kind == "quests" or c.kind == "grind") and Lg.Pays(id) then return true, "worth it on this round" end
+  for i, s in ipairs(plan and plan.steps or {}) do
+    if i > 1 and s.from <= L + 12 and (Has(s.ids, id) or Has(s.along, id) or Has(s.dq, id)) then
+      return false, s.from > L and "comes later, around level " .. s.from or "comes on a later step"
+    end
+  end
+  local f = Lv.Info(id)
+  if not f then return false, "not in the guide" end
+  if f.elite and not f.cls then return false, "needs a group" end
+  if f.lvl > L + Lv.K.over then return false, "level " .. f.lvl .. ", hard for you now" end
+  return false, "slower than your step"
+end
 
 function Lg.Check() -- anything new: the step done, or the character past it?
   if not Lg.Following() or Lg.Busy() then return end
@@ -413,6 +550,7 @@ function Lg.Skip() -- this step isn't for you: the plan goes on without it
   if not c then return end
   if c.kind == "dungeon" then Cfg().ran[c.d] = time()
   elseif c.kind == "train" then c.doneTrain = true Cfg().noTrain = Level()
+  elseif c.kind == "grind" then Cfg().noGrind = Level() + 2 -- (quests instead, for two levels)
   elseif c.kind == "quests" then
     NS.cdb.route.noPick = type(NS.cdb.route.noPick) == "table" and NS.cdb.route.noPick or {}
     local cfg = Cfg()
@@ -429,10 +567,11 @@ function Lg.Off() local cfg = Cfg() cfg.follow, cfg.now, cfg.held, cfg.free = fa
 function Lg.Follow(on)
   local cfg = Cfg()
   cfg.follow = on and true or false
-  cfg.now, cfg.held, cfg.free, cfg.passed = nil, {}, nil, nil
+  cfg.now, cfg.held, cfg.free, cfg.passed, cfg.noGrind = nil, {}, nil, nil, nil
   if on then
     if not X.On() then X.SetOn(true) end
-    if plan and plan.L == Level() and time() - plan.at < 600 then Lg.Begin(plan.steps[1]) elseif not Lg.Make(false) then Lg.Again() end
+    if plan and not plan.kept and plan.L == Level() and time() - plan.at < 600 then Lg.Begin(plan.steps[1]) -- (kept: it starts after the step you were at)
+    elseif not Lg.Make(false) then Lg.Again() end
     if not NS.cdb.route.enabled then R.Enable(true) end
   else
     Changed()
@@ -447,7 +586,11 @@ end
 local function Title(c)
   if c.kind == "dungeon" then return c.d end
   if c.kind == "train" then return "Your trainer, " .. Zone(c.m) end
-  if c.kind == "grind" then return "Kill creatures your level, " .. Zone(c.m) end
+  if c.kind == "grind" then
+    local r = c == Lg.Now() and E.cache.camps and List(E.cache.camps.rows)[1]
+    -- (a later one: where you'd be standing when it starts, often a city. The camp is picked once you're there)
+    return "Kill creatures your level, " .. (r and r.p and Zone(r.p.m) or "near " .. Zone(c.m))
+  end
   return Zone(c.m)
 end
 Lg.Title = Title
@@ -504,7 +647,30 @@ end
 local function GoRow(rows, t, d, m, x, y, label, icon)
   rows[#rows + 1] = { t = t, d = d, tex = icon or I .. "Ability_Tracking", m = m, x = x, y = y, still = true, go = label }
 end
+-- the best place near you for plain killing: the camp, its creatures' names, the kills it takes to the step's level, seconds a kill
+function Lg.Camp(c)
+  local res = E.cache.camps
+  if not res or res.level ~= Level() or c == Lg.Now() and time() - (res.t or 0) > 900 then
+    if c == Lg.Now() and not E.Busy("grind spots") then E.FindCamps(function() Refresh() end) end
+    return nil
+  end
+  local r = List(res.rows)[1]
+  if not r or not r.p or (r.xph or 0) <= 0 then return nil end
+  local names = {}
+  for i = 1, min(2, #r.mobs) do names[i] = E.NpcName(r.mobs[i].id) end
+  local need = (UnitXPMax and UnitXPMax("player") or 0) - (UnitXP and UnitXP("player") or 0)
+  for l = Level() + 1, (c.to or 0) - 1 do need = need + (Lv.XPNEXT[l] or 0) end
+  local secs = 3600 / r.kph
+  return r, table.concat(names, " and "), max(1, math.ceil(need / (r.xph / r.kph))), secs
+end
 local function StepRows(rows, c) -- one step, whole
+  if c == Lg.Now() then
+    local xph, low, step, rested = Lg.InTheWay(c)
+    if xph then
+      rows[#rows + 1] = { t = "Kill what's in your way" .. (low < Level() and ", level " .. low .. " and up" or " at your level"), tex = I .. "Ability_DualWield", still = true, key = "lgway",
+        d = string.format("At your speed that's about %s XP an hour%s, against %s for the step as a whole. Worth stopping for when they're in your path.", Comma(xph), rested and " while you're rested" or "", Comma(step)) }
+    end
+  end
   if c.kind == "quests" and Lv.CutOff(c.m) then
     rows[#rows + 1] = { t = "The way into " .. Zone(c.m) .. " isn't in Sunstone's maps", d = "The time to get there is a guess from the distance.", dim = true, still = true }
   end
@@ -513,8 +679,12 @@ local function StepRows(rows, c) -- one step, whole
     if d then rows[#rows + 1] = { t = c.d, d = "Levels " .. d.lo .. "-" .. d.hi .. ". Its bosses, loot, upgrades for you and map.", tex = Icon(c), still = true, page = function() return NS.Dungeons.Page(d) end,
                                   actLabel = d.m and "Go" or nil, act = d.m and function() NS.Arrow.Go(d.m, d.x / 100, d.y / 100, d.n) end or nil } end
   elseif c.kind == "grind" then
-    rows[#rows + 1] = { t = "No quests in reach pay as well as plain killing here", d = "Until level " .. c.to .. ". The Grind tab has the best camps near you.", tex = Icon(c), still = true,
+    rows[#rows + 1] = { t = "Plain killing beats the quests in reach for now", d = "Until level " .. c.to .. ". The Grind tab has more camps near you.", tex = Icon(c), still = true,
                         actLabel = "Grind tab", act = function() NS.Window.Open("grind") end }
+    local r, names, n, secs = Lg.Camp(c)
+    if r then
+      GoRow(rows, names, string.format("The best camp near you, %s. About %d kills to level %d, some %s at your speed.", (E.Far(r.p)), n, c.to, Mins(n * secs)), r.p.m, r.p.x, r.p.y, "Camp", Icon(c))
+    elseif c == Lg.Now() then rows[#rows + 1] = { t = "Looking for the best camp near you...", dim = true, still = true } end
   end
   if #List(c.ids) > 0 then rows[#rows + 1] = { h = c.kind == "dungeon" and "Pick these up first" or string.format("Its quests (%d)", #c.ids) } end
   for _, id in ipairs(List(c.ids)) do
@@ -563,6 +733,8 @@ end
 local HOW = "Sunstone plays your character forward, from where you are to 60. At each step it weighs every quest giver your side can get to for your level: "
   .. "what their quests give (XP, the creatures on the way, coin for your training, what they open next) for the time they take: the way there on foot, by flight, boat or "
   .. "zeppelin, the walking, the kills with their drop chances. It goes to the best place, does its round, levels up and looks again.\n\n"
+  .. "When plain killing beats the quests in reach, that's the step instead. How fast you kill is timed on you: your class's own fights, and kills one after another in "
+  .. "one spot apart from kills on a quest's rounds.\n\n"
   .. "Quests without fights come early, while kills are slow. Class quests count extra as soon as they open. Your trainer is on the plan whenever new spells are worth the stop. "
   .. "Each dungeon near your path is run once, two levels or so into its range, with its quests picked up in the towns you pass before it.\n\n"
   .. "The times are a character's that starts with nothing, at the pace recorded on ordinary ones; yours takes over as you fight. Several plans are "
@@ -661,15 +833,8 @@ local function Accepted(id)
   local c = Lg.Now()
   if not c or type(id) ~= "number" or Has(c.ids, id) or Has(c.along, id) or Has(c.dq, id) then return end
   local f = Lv.Info(id)
-  -- one you took yourself or a next one just offered: with this step if it's around here, else it waits for its own
-  if f and c.kind == "quests" and c.place and not f.elite and f.lvl <= Level() + Lv.K.over then
-    local far = 0
-    for _, l in ipairs({ f.O[1] and f.O[1].c or f.F, f.F }) do
-      local p = l[1]
-      far = max(far, p.inst == c.place.inst and math.sqrt((p.wx - c.place.wx) ^ 2 + (p.wy - c.place.wy) ^ 2) or 1e6)
-    end
-    if far <= max(1800, Lv.K.wide) then c.ids[#c.ids + 1] = id return end
-  end
+  -- one you took yourself or a next one just offered: with this step if it pays for the time it adds, else it waits for its own
+  if f and (c.kind == "quests" or c.kind == "grind") and Lg.Pays(id, true) then c.ids = List(c.ids) c.ids[#c.ids + 1] = id return end
   if f then NS.Print((E.QuestName(id) or "that quest") .. " waits for a later step of the leveling guide. The Quests tab's On brings it onto the route now.") end
 end
 local ranAt
@@ -692,10 +857,11 @@ end
 function Lg:Init()
   NS.On("QUEST_ACCEPTED", function(a, b)
     local id = (type(b) == "number" and b > 0) and b or a
+    Lg.Broke()
     NS.Safe("leveling guide", Accepted, id)
     Soon(3)
   end)
-  NS.On("QUEST_TURNED_IN", function() Soon(4) end)
+  NS.On("QUEST_TURNED_IN", function() Lg.Broke() Soon(4) end)
   NS.On("QUEST_REMOVED", function() Soon(5) end)
   NS.On("PLAYER_LEVEL_UP", function() Soon(6) end)
   local craft = false
@@ -705,6 +871,7 @@ function Lg:Init()
     if c and c.train and not craft and (c.kind == "train" or Level() >= (c.train.L or 60)) then c.doneTrain = true Soon(2) end
   end)
   C_Timer.NewTicker(60, function() NS.Safe("leveling guide", Ran) end)
+  C_Timer.NewTicker(5, function() NS.Safe("leveling guide", Lg.Passing) end)
   C_Timer.After(20, function() -- (back in the game: the step you were at goes on, the rest is worked out again)
     if Cfg().follow and Level() < 60 and not plan then
       local c = Cfg().now

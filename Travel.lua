@@ -1205,7 +1205,7 @@ function T.LearnFlights() -- the flight map is open
     end
   end
   if new and NS.Route and NS.cdb.route and NS.cdb.route.enabled then
-    NS.Debounce("route flights", 3, function() NS.Route.Compute(true) end)
+    NS.Debounce("route flights", 0.5, function() NS.Route.Compute(true) end)
   end
 end
 
@@ -1428,7 +1428,7 @@ local function Measured(a, b, line)
 end
 local function StraightSecs(a, b) return math.sqrt((a.wx - b.wx) ^ 2 + (a.wy - b.wy) ^ 2) / RUN end
 
--- -> seconds, and true when flying is the quicker way
+-- -> seconds; when flying is the quicker way also true, and the seconds on foot
 function T.Seconds(a, b)
   local line = StraightSecs(a, b)
   if line < 1 then return line end
@@ -1448,7 +1448,7 @@ function T.Seconds(a, b)
   end
   if pa.F and line > 120 then
     for j, t in pairs(pb.near) do viaF = math.min(viaF, pa.F[j] + t) end
-    if viaF < walk - 45 then return viaF, true end
+    if viaF < walk - 45 then return viaF, true, walk end
   end
   return walk
 end
@@ -1517,7 +1517,8 @@ function T.FlightOnTheWay(a, b)
     points[#points + 1] = { m = y.m, x = y.x, y = y.y, ride = (h.direct[i][j] and x.kind == "flight") or nil }
     if not first then
       if h.direct[i][j] and x.kind == "flight" then
-        first = { m = x.m, x = x.x, y = x.y, label = "Fly from " .. FlightName(x) .. " to " .. FlightName(y), fly = true }
+        first = { m = x.m, x = x.x, y = x.y, label = "Fly from " .. FlightName(x) .. " to " .. FlightName(y), fly = true,
+                  to = Flights()[FlightKey(y)], short = FlightName(y) }
       elseif Canon(x.m) ~= Canon(y.m) then
         first = { m = x.m, x = x.x, y = x.y, label = "Cross into " .. MapName(y.m) }
       end
@@ -1526,6 +1527,20 @@ function T.FlightOnTheWay(a, b)
   end
   return first and { first = first, points = points } or nil
 end
+
+-- You stand at a flight master (here): the flight from this one on the way from a to b, or nil when walking is as quick or the flight on
+-- the way leaves from somewhere else. { to = the flight point's own name, short, secs = the whole way, walk = the same on foot }
+function T.FlyFrom(here, a, b)
+  local fp = here and T.FlightOnTheWay(a, b)
+  local f = fp and fp.first
+  if not (f and f.fly) then return nil end
+  local wx, wy, inst = World(f.m, f.x, f.y)
+  if not wx or inst ~= here.inst or math.sqrt((wx - here.wx) ^ 2 + (wy - here.wy) ^ 2) > 150 then return nil end
+  local secs, _, walk = T.Seconds(a, b)
+  return { to = f.to, short = f.short, secs = secs, walk = walk }
+end
+-- are the flights worked out with every flight point you know? (a new one counts from the next time the route is planned)
+function T.FlightsReady(inst) return hubs[inst or 0] ~= nil and hubsFor == tostring(graph) .. T.version end
 
 -- where you can sell, rest and so on: every friendly service of these kinds
 local points

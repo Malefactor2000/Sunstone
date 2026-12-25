@@ -131,6 +131,9 @@ function PP.Trait(npc) -- a beast's trait once tamed: the data's (seen on a play
   for n in pairs(type(k) == "table" and type(k.s) == "table" and k.s or {}) do if TRAIT[n] then return n end end
 end
 
+-- Blizzard raised pets' health over Classic's: 115% of it since 10 November 2026, a quarter more on top since 8 December. (Not in a raw
+-- reading: your own pet is measured against Classic's table, so its correction already has this in it.)
+local FOREVER_HP = 1.15 * 1.25
 -- What a pet of a family is at a level with a set of skills ({ name = true }); trait: the speed trait to use (false: none) in place of
 -- the beast's
 function PP.Numbers(f, L, set, npc, raw, trait)
@@ -139,7 +142,7 @@ function PP.Numbers(f, L, set, npc, raw, trait)
   local y = not raw and Yard() or nil
   local o = { L = L, tp = 0, tpMax = L * 5, actives = 0, unknown = 0, skills = {}, yard = y }
   local hp, armor = base[1] * (1 + fam[3] / 100), base[2] * (1 + fam[2] / 100)
-  hp, armor = hp * (y and y.hp or 1), armor * (y and y.armor or 1)
+  hp, armor = hp * (y and y.hp or raw and 1 or FOREVER_HP), armor * (y and y.armor or 1)
   local ap = 2 * base[3] - 20
   local hit = (L - math.floor(L / 4)) * 1.25 + math.max(0, ap) / 14 * 2
   -- an attack speed, from a trait or the beast itself, only changes how the same damage is split into hits: a player's pet
@@ -909,7 +912,7 @@ local function Update(p, width)
   local lines = {}
   if pin then lines[#lines + 1] = "Compared with " .. pin.name .. " (" .. pin.fam .. ", its own set): the light mark on each bar." end
   lines[#lines + 1] = y and string.format("Corrected by your own pet (%s, level %d): your talents and gear are in these numbers.", NS.Clean(y.name, 24), y.level)
-    or "Family and skill numbers are Forever's own. Health, armor and attacks by level are Classic's, for a happy pet: " .. (IsHunter() and "call your pet and they're corrected by it." or "yours may differ a little.")
+    or "Family and skill numbers are Forever's own. By level: Classic's armor and attacks, and its health with Forever's two raises, for a happy pet: " .. (IsHunter() and "call your pet and they're corrected by it." or "yours may differ a little.")
   p.note:SetText(table.concat(lines, "\n"))
   return -y4 + (#lines * 14) + 12
 end

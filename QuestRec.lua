@@ -443,6 +443,7 @@ function R.GotIt(id) -- offered to you, or taken: whatever was noted about it is
   if type(n) == "table" and id and n[id] then n[id] = nil end
 end
 
+R.Offered = Offered
 function R.AtGiver(greeting)
   local E, offered = NS.Engine, Offered(greeting)
   local g = NS.GUID("npc")

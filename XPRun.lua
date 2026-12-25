@@ -122,7 +122,7 @@ function X.Busy() return E.Busy("xp quests") or E.Busy("xp run") end
 local function KillRate()
   local L = UnitLevel("player") or 1
   local pace = NS.Farm and NS.Farm.Pace and NS.Farm.Pace() or 60
-  return E.KillXP(L, L) / math.max(20, pace)
+  return E.KillXP(L, L) / math.max(12, pace)
 end
 
 function X.Choose(afresh)

@@ -32,6 +32,7 @@ Lv.K = {
   dungeon = 25,     -- minutes a dungeon may be away to be on the plan
   near = 0.3,       -- of that, how close another place has to be to be taken for the same one
   grind = 0.75,     -- plain killing only when the best place pays less than this share of it
+  camp = 1,         -- a kill's time in one spot against the usual one, until your own is known
   over = 3,         -- levels above you a quest with fights in it may be
   save = 0,         -- 0 = the best XP for the time; above that, a place counts by what it gives over this share of your usual pace
 }
@@ -202,6 +203,7 @@ Lv.Travel = Travel
 -- The quests: where each one starts, what it takes, where it ends (once for your character; a background job)
 ---------------------------------------------------------------------------
 local facts, order, hubs, follow
+local one = {} -- single quests looked up while there's no plan being made
 Lv.forDungeon = {}
 local function Cands(nd, most)
   local out = {}
@@ -375,7 +377,6 @@ end
 function Lv.HasFacts() return facts ~= nil end
 function Lv.Forget() facts, order, hubs, follow, fromMemo, fromCount = nil, nil, nil, nil, {}, 0 end
 -- Planning over: what it needed is dropped (some 30 MB), and built again for the next plan. One quest's facts are looked up when asked for.
-local one = {}
 function Lv.Rest()
   fromMemo, fromCount = {}, 0
   facts, order, hubs, follow, Lv.dq = nil, nil, nil, nil, nil
@@ -542,6 +543,17 @@ local function Merge(seq, ins, f, carried)
     end
   end
   return out
+end
+
+-- One quest more on a round you're already walking (seq: you, then your stops in order) -> seconds it adds, what it gives.
+-- q: nil when it isn't in your log yet, else { done, left = the share of it still to do }
+function Lv.Extra(f, seq, L, pace, q)
+  local secs, ins = Insert(seq, f, { L = L, pace = pace or 1, trained = L }, Speed(L), q)
+  if not secs then return nil end
+  local e = ins[#ins]
+  if e and e[1] == #seq then secs = secs + Leg(e[2], seq[#seq], Speed(L)) end -- (added at the end: the way back counts too)
+  local left = q and (q.done and 0 or q.left or 1) or 1
+  return secs, E.AdjustedXP(f.lvl, f.xp, L) + f.kills * left * E.KillXP(L, f.lvl) + (f.cls and K.class * XPNEXT[min(59, L)] or 0)
 end
 
 -- What's open around a place, and roughly what it's worth: enough to know which places to look at closely
@@ -808,7 +820,8 @@ end
 ---------------------------------------------------------------------------
 -- What's next
 ---------------------------------------------------------------------------
-local function GrindRate(st) return E.KillXP(st.L, st.L) / KillSecs(st, st.L) end
+local function CampSecs(st) return KillSecs(st, st.L) * (st.camp or K.camp) end
+local function GrindRate(st) return E.KillXP(st.L, st.L) / CampSecs(st) end
 local function Choices(st, most, policy, only) -- only: one zone's places
   local list, Canon = {}, NS.Travel.Canon
   for _, h in ipairs(hubs) do
@@ -921,12 +934,12 @@ local function Step(st, opts)
     end
   end
   local grind = GrindRate(st)
-  if not best or best.rate < grind * K.grind then
+  if not best or st.L >= (st.noGrind or 0) and best.rate < grind * K.grind then
     -- nothing pays: creatures your level until the next one
     local L0, t0, need = st.L, st.t, XPNEXT[st.L] - st.xp
     local secs = need / grind
     st.t = st.t + secs
-    st.money = st.money + secs / KillSecs(st, st.L) * Coin(st.L)
+    st.money = st.money + secs / CampSecs(st) * Coin(st.L)
     Gain(st, need)
     if st.log then
       local l = st.log[#st.log]
@@ -956,7 +969,7 @@ function Lv.Fresh(start, opts)
   opts = opts or {}
   Lv.Facts()
   return { L = start.L, xp = start.xp or 0, t = 0, total = 0, pos = start.pos, done = Copy(start.done or {}), fp = Copy(start.fp or {}), carry = {}, ran = Copy(start.ran or {}),
-               inlog = Copy(start.inlog or {}), dq = {}, shun = Copy(start.shun or {}), pace = start.pace or 1, money = start.money or 0, costs = start.costs or Lv.Costs(start.L, start.known), owe = start.owe or 0,
+               inlog = Copy(start.inlog or {}), dq = {}, shun = Copy(start.shun or {}), pace = start.pace or 1, camp = start.camp, noGrind = start.noGrind, money = start.money or 0, costs = start.costs or Lv.Costs(start.L, start.known), owe = start.owe or 0,
                trained = start.trained or start.L, log = {}, at = { [start.L] = 0 }, snap = opts.snap ~= false and {} or nil }
 end
 function Lv.Simulate(start, opts)
