@@ -239,7 +239,10 @@ local function QuestRows()
     if (v.xp or 0) > 0 then bits[#bits + 1] = BreakUpLargeNumbers and BreakUpLargeNumbers(v.xp) .. " XP" or (v.xp .. " XP") end
     if (v.money or 0) > 0 then bits[#bits + 1] = Coins(v.money) end
     if v.up then bits[#bits + 1] = string.format("upgrade: %s (+%.1f)", v.up.name or "?", v.up.gain or 0) end
-    if NS.XPRun and NS.XPRun.Dropping and NS.XPRun.Dropping(q.id) then bits[#bits + 1] = "not worth the time (XP & Route)" end
+    if NS.XPRun and NS.XPRun.Dropping then
+      local drop, wait = NS.XPRun.Dropping(q.id)
+      if drop or wait then bits[#bits + 1] = drop and "not worth the room (XP & Route)" or "slow for what it pays: it can wait" end
+    end
     local qid, off = q.id, R.Excluded and R.Excluded(q.id)
     rows[#rows + 1] = { t = (q.title or "?") .. (q.level and ("  (" .. q.level .. ")") or ""), d = table.concat(bits, "  ·  "),
                         dim = off and focus ~= qid, hot = focus == qid, ring = off and "warn" or "good", key = "ql" .. qid,

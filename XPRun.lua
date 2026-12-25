@@ -12,7 +12,9 @@ local E, R = NS.Engine, NS.Route
 local C = NS.C
 local I = "Interface\\Icons\\"
 
-X.MAX = 10          -- quests to pick up at once
+X.MAX = 20          -- quests to pick up at once
+X.LOG = 40          -- quests the log holds in Forever (the game says so itself; this is for when it doesn't)
+X.SPARE = 6         -- of those, slots kept free. With more free than that a quest nobody's in a hurry for just waits in the log
 X.FLOOR = 0.75      -- one has to pay at least this share of what plain killing pays for the time
 X.LENGTHS = { 30, 60, 90, 150 } -- minutes a round may take
 X.QUICK = 150       -- seconds: one this quick is worth it even when the round is full
@@ -26,7 +28,7 @@ local function Cfg() return NS.cdb.route end
 function X.On() return Cfg().run == true end
 local function Picks() local c = Cfg(); if type(c.picks) ~= "table" then c.picks = {} end return c.picks end
 local function Set(key) local c = Cfg(); if type(c[key]) ~= "table" then c[key] = {} end return c[key] end
-local function Guided() return X.On() and NS.LevelGuide ~= nil and NS.LevelGuide.Following() end
+local function Guided() return X.On() and NS.LevelGuide ~= nil and (NS.LevelGuide.Following() or NS.LevelGuide.Waiting()) end
 X.Guided = Guided
 function X.Want(qid) return List(Cfg().wantPick)[qid] == true end
 function X.Never(qid) return List(Cfg().noPick)[qid] == true end
@@ -43,7 +45,7 @@ function X.List()
   local mine = {}
   for qid, on in pairs(List(Cfg().wantPick)) do if on then mine[#mine + 1] = qid end end
   table.sort(mine)
-  for _, qid in ipairs(mine) do Add(qid) end
+  for _, qid in ipairs(mine) do if not Guided() or NS.LevelGuide.WantNow(qid) then Add(qid) end end
   if Guided() then for _, qid in ipairs(NS.LevelGuide.Picks()) do Add(qid) end -- (the leveling guide's step instead of the run's own choice)
   elseif X.On() then for _, qid in ipairs(Picks()) do if not X.Never(qid) then Add(qid) end end end
   return out
@@ -101,12 +103,19 @@ end
 X.Insert = Insert
 
 local function LogRoom()
-  local most = (C_QuestLog and C_QuestLog.GetMaxNumQuestsCanAccept and C_QuestLog.GetMaxNumQuestsCanAccept()) or MAX_QUESTLOG_QUESTS or 20
+  local most = (C_QuestLog and C_QuestLog.GetMaxNumQuestsCanAccept and C_QuestLog.GetMaxNumQuestsCanAccept()) or X.LOG
   local n = 0
   for _ in pairs(LogIds()) do n = n + 1 end
-  return math.max(0, (tonumber(most) or 20) - n)
+  return math.max(0, (tonumber(most) or X.LOG) - n)
 end
 X.LogRoom = LogRoom
+-- Room to take one along that isn't for now? The log holds 40, and taking it while you're there saves the way back (the user, 25 December 2026:
+-- told to leave quests it sent them back for later, and to drop 15 with half the log empty).
+function X.Room(more) return LogRoom() - (more or 0) > X.SPARE end
+function X.CanWait(qid) -- one you'd still want when you get to it: about your level, or a bit over
+  local lvl, L = E.QuestLevel(qid) or 0, UnitLevel("player") or 1
+  return X.Room() and (lvl <= 0 or lvl >= L - 4 and lvl <= L + 5) and not E.QuestElite(qid)
+end
 
 local function Fresh()
   local c = E.cache.xp
@@ -143,7 +152,7 @@ function X.Choose(afresh)
     -- what's in the log already: worth doing on this round?
     local mine, drop = {}, {}
     X.judged = nil
-    for _, e in ipairs(X.Judge()) do if e.drop then drop[e.id] = true end end -- (not worth keeping: left off the round)
+    for _, e in ipairs(X.Judge()) do if e.drop or e.wait then drop[e.id] = true end end -- (not worth the time now: left off the round)
     for _, r in ipairs(rows) do
       if r.inLog and not r.elite and r.mins <= 45 and not drop[r.id] then mine[r.id] = true end
     end
@@ -429,7 +438,7 @@ end
 local function Money(c) return NS.Money and NS.Money(math.floor((c or 0) + 0.5)) or tostring(c) end
 
 -- -> list of { id, title, level, why, kind = "slow" | "low" | "far" | "crowd" | "failed" | "group", drop = true when it's to go,
---              kept = you said keep, xp, mins }
+--              wait = it stays in the log, off the round: there's room, kept = you said keep, xp, mins }
 function X.Judge()
   local now = GetTime()
   if X.judged and now - (X.judgedAt or 0) < 2 then return X.judged end
@@ -448,7 +457,7 @@ function X.Judge()
   for _, q in ipairs(log) do inLog[q.id] = true end
   for id in pairs(keep) do if not inLog[id] then keep[id] = nil end end
   for id in pairs(group) do if not inLog[id] then group[id] = nil end end
-  local full, best = LogRoom() == 0, X.bestLeft
+  local full, tight, best = LogRoom() == 0, not X.Room(), X.bestLeft
   local out = {}
   for _, q in ipairs(log) do
     local qid, why, kind = q.id, nil, nil
@@ -487,14 +496,18 @@ function X.Judge()
       end
     end
     if why then
-      local drop
-      if kind == "group" then drop = group[qid] == true else drop = not keep[qid] end
-      out[#out + 1] = { id = qid, title = q.title or E.QuestName(qid), level = q.level, why = why, kind = kind, drop = drop, kept = not drop,
+      local drop, wait
+      if kind == "group" then drop = group[qid] == true
+      elseif keep[qid] then drop = false
+      elseif tight or kind == "failed" then drop = true
+      else drop, wait = false, true end
+      out[#out + 1] = { id = qid, title = q.title or E.QuestName(qid), level = q.level, why = why, kind = kind, drop = drop, wait = wait, kept = not drop and not wait,
                         xp = xp, mins = mins, w = w }
     end
   end
   table.sort(out, function(a, b)
     if a.drop ~= b.drop then return a.drop end
+    if a.wait ~= b.wait then return a.wait == true end
     return (a.title or "") < (b.title or "")
   end)
   X.judged, X.judgedAt = out, now
@@ -505,13 +518,13 @@ function X.Drops()
   for _, e in ipairs(X.Judge()) do if e.drop then out[#out + 1] = e end end
   return out
 end
-function X.Dropping(qid)
-  for _, e in ipairs(X.judged or {}) do if e.id == qid then return e.drop end end
+function X.Dropping(qid) -- -> to go / it can wait
+  for _, e in ipairs(X.judged or {}) do if e.id == qid then return e.drop, e.wait end end
   return false
 end
 function X.KeepToggle(e)
   if e.kind == "group" then Set("dropGroup")[e.id] = not e.drop or nil
-  else Set("keep")[e.id] = e.drop or nil end
+  else Set("keep")[e.id] = (e.drop or e.wait) or nil end
   X.judged = nil
   X.Again(1)
   if NS.Window and NS.Window.DataChanged then NS.Window.DataChanged() end
@@ -538,7 +551,7 @@ function X.Abandon(ids)
       local ok, did = pcall(AbandonOne, qid)
       if ok and did then
         n = n + 1
-        Set("noPick")[qid] = true -- (the run won't send you back for it)
+        if not log[qid].failed then Set("noPick")[qid] = true end -- (the run won't send you back for it; a failed one can be taken again)
         Set("wantPick")[qid] = nil
       end
     end
@@ -582,43 +595,52 @@ function X.ConfirmAbandon(list)
 end
 
 local WHY = { failed = "failed", low = "far below you", slow = "slow for what it pays", crowd = "taking room from better ones", group = "elite" }
+local function Waits() local out = {} for _, e in ipairs(X.Judge()) do if e.wait then out[#out + 1] = e end end return out end
+X.Waits = Waits
 function X.DropRow()
   local all = X.Judge()
   if #all == 0 then return nil end
-  local drops = X.Drops()
+  local drops, waits = X.Drops(), Waits()
   local names = {}
-  for i, e in ipairs(drops) do if i <= 4 then names[#names + 1] = e.title end end
-  if #drops > 4 then names[#names + 1] = string.format("%d more", #drops - 4) end
+  local show = #drops > 0 and drops or waits
+  for i, e in ipairs(show) do if i <= 4 then names[#names + 1] = e.title end end
+  if #show > 4 then names[#names + 1] = string.format("%d more", #show - 4) end
   local d
   if #drops > 0 then
-    d = table.concat(names, ", ") .. ". They pay less than half of what killing would for the time they take, or they're far below you, failed or "
-      .. "taking room from better quests. They're left off the XP run's round; Abandon drops them from your log (it asks first)."
+    d = table.concat(names, ", ") .. (LogRoom() > X.SPARE and ". Failed, or marked Drop by you." or ". Your log is nearly full, and these pay little for the time they take, are far below you or failed.")
+      .. " Abandon drops them from your log (it asks first)."
+  elseif #waits > 0 then
+    d = table.concat(names, ", ") .. string.format(". They pay little for the time they'd take now, so they're off the round. Your log has room for %d more: there's no need to drop any.", LogRoom())
   else
-    d = "Everything it would drop you've chosen to keep. The list says why each one is slow."
+    d = "Everything it would leave out you've chosen to keep. The list says why each one is slow."
   end
-  return { t = #drops > 0 and string.format("%d quest%s not worth keeping", #drops, #drops == 1 and "" or "s") or "Quests you're keeping anyway",
+  return { t = #drops > 0 and string.format("%d quest%s to drop", #drops, #drops == 1 and "" or "s")
+             or #waits > 0 and string.format("%d quest%s can wait in your log", #waits, #waits == 1 and "" or "s") or "Quests you're keeping anyway",
            key = "xpdrop", tex = I .. "INV_Misc_Note_02", ring = #drops > 0 and "warn" or "good", d = d, page = X.DropPage,
            actLabel = #drops > 0 and "Abandon" or nil, act = #drops > 0 and function() X.ConfirmAbandon(drops) end or nil }
 end
 function X.DropPage()
   local all, rows = X.Judge(), {}
   local drops = X.Drops()
-  rows[1] = { t = #drops > 0 and string.format("Abandon %d quest%s", #drops, #drops == 1 and "" or "s") or "Nothing to abandon", still = true,
+  local waits = Waits()
+  rows[1] = { t = #drops > 0 and string.format("Abandon %d quest%s", #drops, #drops == 1 and "" or "s") or "Nothing to drop", still = true,
               tex = I .. "INV_Misc_Note_02", ring = #drops > 0 and "warn" or "good",
-              d = #drops > 0 and "The ones marked Drop below. The game asks you to say yes first, and Sunstone won't send you back for them." or "Every quest below is marked Keep.",
+              d = #drops > 0 and "The ones marked Drop below. The game asks you to say yes first, and Sunstone won't send you back for them." 
+                or #waits > 0 and string.format("Your log has room for %d more quests. The ones marked Waits stay in it, off the round, until they pay or you're done with them.", LogRoom())
+                or "Every quest below is marked Keep.",
               actLabel = #drops > 0 and "Abandon" or nil, act = #drops > 0 and function() X.ConfirmAbandon(drops) end or nil }
   for _, e in ipairs(all) do
     rows[#rows + 1] = { t = string.format("%s (%s)", e.title or "?", e.level or "?"), d = e.why, key = "xd" .. e.id, ring = e.drop and "warn" or "good", dim = not e.drop or nil,
-                        actLabel = e.drop and "Drop" or "Keep", act = function() X.KeepToggle(e) end,
+                        actLabel = e.drop and "Drop" or e.wait and "Waits" or "Keep", act = function() X.KeepToggle(e) end,
                         page = NS.QuestFind and function() return NS.QuestFind.Page(e.id) end or nil }
   end
   rows[#rows + 1] = { t = "How it's judged", dim = true, still = true,
     d = "What a quest still pays (its XP, plus its gold and gear counted as XP; see How quests are chosen on the XP run's page) against the minutes it still "
       .. "takes: the extra time on your round if it's on it, else the way there and back. Under half of what killing creatures your level pays in that time, it isn't "
-      .. "worth it. So are quests " .. X.LOW .. " or more levels below you and failed ones; with your log full, so are ones paying far less than a quest near you that "
-      .. "needs the room. Elite ones are listed but kept unless you say Drop. Class and profession quests, ones with a gear upgrade, finished ones and the "
-      .. "one you're routing alone are never on this list." }
-  return { title = "Quests not worth keeping", icon = I .. "INV_Misc_Note_02", rows = rows, sub = "Drop or Keep each; Abandon asks first" }
+      .. "worth doing now. Neither are quests " .. X.LOW .. " or more levels below you. They stay in your log, off the round: it holds " .. X.LOG .. ". Only with " .. X.SPARE
+      .. " slots or fewer left are they marked Drop, and failed ones always are. Keep puts one back on the round. Elite ones are listed but kept unless you say Drop. Class and "
+      .. "profession quests, ones with a gear upgrade, finished ones and the one you're routing alone are never on this list." }
+  return { title = #drops > 0 and "Quests to drop" or "Quests that can wait", icon = I .. "INV_Misc_Note_02", rows = rows, sub = "Click a quest's button to change it; Abandon asks first" }
 end
 
 ---------------------------------------------------------------------------
@@ -676,7 +698,7 @@ end
 function X.GoHub(h)
   local room = LogRoom() - #X.List()
   if room <= 0 then
-    NS.Print("your quest log is full (counting what the route picks up on the way): hand in or abandon some first; XP & Route lists the ones not worth keeping.")
+    NS.Print("your quest log is full (counting what the route picks up on the way): hand in or abandon some first; XP & Route lists the slowest ones.")
     return
   end
   local want, n = Set("wantPick"), 0
@@ -684,6 +706,7 @@ function X.GoHub(h)
     if n >= room then break end
     n = n + 1
     want[r.id] = true
+    Set("wantAt")[r.id] = time()
     Set("noPick")[r.id] = nil
   end
   if not Cfg().enabled then R.Enable(true) else R.sig = nil; R.Compute(true); R.UpdatePanel() end
@@ -751,16 +774,17 @@ end
 function X.Add(qid) -- pick this one up, whether the run is on or not
   Set("noPick")[qid] = nil
   Set("wantPick")[qid] = true
+  Set("wantAt")[qid] = time()
   if type(Cfg().off) == "table" then Cfg().off[qid] = nil end
   if not Cfg().enabled then R.Enable(true) else Changed() end
 end
 function X.Drop(qid)
-  Set("wantPick")[qid] = nil
+  Set("wantPick")[qid], Set("wantAt")[qid] = nil, nil
   Set("noPick")[qid] = true
   Changed()
   if X.On() then X.Choose() end
 end
-function X.Reset() Cfg().noPick, Cfg().wantPick = nil, nil; Changed(); X.Choose(true) end
+function X.Reset() Cfg().noPick, Cfg().wantPick, Cfg().wantAt = nil, nil, nil; Changed(); X.Choose(true) end
 
 ---------------------------------------------------------------------------
 -- What it comes to
@@ -941,6 +965,12 @@ function X:Init()
   if type(goal) == "table" and goal.name == "XP plan" and type(goal.quests) == "table" then
     for _, qid in ipairs(goal.quests) do if type(qid) == "number" then Set("wantPick")[qid] = true end end
     NS.cdb.goal = nil
+  end
+  -- Before 25 December 2026 it had you drop slow quests with the log half empty, and never offered them again: those count again, once.
+  local cfg = Cfg()
+  if type(cfg) == "table" and not cfg.log40 then
+    cfg.log40 = true
+    for id in pairs(List(cfg.noPick)) do if List(cfg.include)[id] then cfg.noPick[id] = nil end end
   end
   NS.On("QUEST_ACCEPTED", function(a, b)
     local qid = (type(b) == "number" and b > 0) and b or a

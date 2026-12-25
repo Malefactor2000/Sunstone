@@ -1,7 +1,8 @@
 -- Sunstone: walking routes around the terrain, for the minimap trail.
 -- Ground data: NavData.lua, built from the game's own map tiles by tools/terrain/build_nav.py. Each 8.33-yard
 -- cell is 0 = open ground, 1 = deep water (you can swim it, but routes avoid it), 2 = blocked (too steep,
--- magma, slime, or no ground at all). Moves between neighbouring cells can be blocked too, by what stands on the ground
+-- magma, slime, or no ground at all), 3 = a steep slope, 4 = one you can just about get up, 5 = level ground right beside a blocked cell (a cliff's foot or its
+-- edge). Routes go round all three where they can. Moves between neighbouring cells can be blocked too, by what stands on the ground
 -- (`edges`: buildings' walls, trees, rocks, fences, from the game's own collision shapes: tools/terrain/build_obstacles.py),
 -- so a way goes round a building or through its door, and between the trees. Places you've walked (Paths.lua, and Well
 -- Trodden's learned paths) always count as open, which covers ramps, bridges and gates the data gets wrong. Ways the ground
@@ -56,28 +57,46 @@ local function Tile(inst, key)
   local t = m[key]
   if t then return t end
   local d = NS.NAV.maps[inst]
-  local b, w = d.blocked[key], d.water and d.water[key]
+  local b, w, r, h = d.blocked[key], d.water and d.water[key], d.rough and d.rough[key], d.sheer and d.sheer[key]
   if not b then
     t = VOID
-  elseif b == true and not w then
+  elseif b == true and not (w or r or h) then
     t = ALL_OPEN
   else
     t = {}
     for k = 0, 4095 do t[k] = 0 end
-    if type(b) == "string" then Fill(b, t, 2) end
+    if r then Fill(r, t, 3) end
+    if h then Fill(h, t, 4) end
+    if type(b) == "string" then
+      Fill(b, t, 2)
+      for k = 0, 4095 do -- (beside a cliff: a line that hugs one leads up its foot)
+        if t[k] == 2 then
+          local c = k % 64
+          if k > 63 and t[k - 64] == 0 then t[k - 64] = 5 end
+          if k < 4032 and t[k + 64] == 0 then t[k + 64] = 5 end
+          if c > 0 and t[k - 1] == 0 then t[k - 1] = 5 end
+          if c < 63 and t[k + 1] == 0 then t[k + 1] = 5 end
+        end
+      end
+    end
     if w then Fill(w, t, 1) end
   end
   m[key] = t
   return t
 end
 
-local function State(inst, gx, gy)
-  local w = walked[inst]
-  if w and w[gx * 4096 + gy] then return 0 end
+-- what the ground data itself says, wherever you've been
+local function Ground(inst, gx, gy)
   if gx < 0 or gy < 0 or gx > 4095 or gy > 4095 then return 2 end
   local t = Tile(inst, floor(gx / 64) * 64 + floor(gy / 64))
   if t == ALL_OPEN then return 0 elseif t == VOID then return 2 end
   return t[(gx % 64) * 64 + gy % 64]
+end
+-- the same, but open where you've walked
+local function State(inst, gx, gy)
+  local w = walked[inst]
+  if w and w[gx * 4096 + gy] then return 0 end
+  return Ground(inst, gx, gy)
 end
 N.State = State
 
@@ -236,7 +255,11 @@ local SQ2 = sqrt(2)
 local DX = { -1, 1, 0, 0, -1, -1, 1, 1 }
 local DY = { 0, 0, -1, 1, -1, 1, -1, 1 }
 local STEP = { 1, 1, 1, 1, SQ2, SQ2, SQ2, SQ2 }
-local COST = { [0] = 1, [1] = 3 }   -- open ground, deep water
+local COST = { [0] = 1.25, [1] = 3.75, [3] = 3.2, [4] = 8, [5] = 1.8 } -- open ground, deep water, a steep slope, a very steep one, beside a cliff
+N.COST = COST
+N.ODD = 12 -- once, in cells (100 yards), on to ground you've walked that the data calls blocked: a ramp or a gate it gets wrong, or a ledge you
+-- once hopped down (no way back up)
+local KNOWN = 1 -- ground you've walked: sure to work (the roads, mostly), and the way you're on already (see `keep`)
 N.MAX_EXPAND = 250000
 
 local function Octile(ax, ay, bx, by)
@@ -255,8 +278,9 @@ local function NearestOpen(inst, gx, gy, r)
   end
 end
 
--- Is the straight line between two cells clear? Water only counts as clear when `swim` is set.
-local function Clear(inst, ax, ay, bx, by, swim)
+-- Is the straight line between two cells clear? Water only counts as clear when `swim` is set, and hard ground (a cliff's edge, a steep
+-- slope) when it's no worse than `hard`: a cost, from the ground at the line's own ends (nil: none).
+local function Clear(inst, ax, ay, bx, by, swim, hard)
   local dx, dy = bx - ax, by - ay
   local n = floor(max(abs(dx), abs(dy)) * 3) + 1
   local px, py = ax, ay
@@ -267,7 +291,7 @@ local function Clear(inst, ax, ay, bx, by, swim)
     -- (exactly on a corner: the line goes corner to corner, a diagonal step, so the next cell decides)
     if not (k > 0 and k < n and abs(fx - floor(fx + 0.5)) < 1e-6 and abs(fy - floor(fy + 0.5)) < 1e-6) then
       local s = State(inst, cx, cy)
-      if s == 2 or (s == 1 and not swim) then return false end
+      if s == 2 or (s == 1 and not swim) or (s > 2 and COST[s] > (hard or 0)) then return false end
       if cx ~= px or cy ~= py then -- (into the next cell: not through a wall, a trunk or a fence, nor a blocked corner)
         if Edge(inst, px, py, cx - px, cy - py) then return false end
         if cx ~= px and cy ~= py and (State(inst, cx, py) == 2 or State(inst, px, cy) == 2) then return false end
@@ -311,11 +335,17 @@ local function Pocket(inst, gx, gy)
 end
 N.Pocket = Pocket
 
+-- Lua doubles a table when it's full, copying it all: a few milliseconds from 16,384 cells on. The search's two big ones fill up one cell
+-- or so apart, so it rests before and after each.
+local GROWS = {}
+for n = 14, 18 do for z = -3, 3 do GROWS[2 ^ n + z] = true end end
+
 -- The search itself: the goal's cell, the cells' parents, how many were looked at and the cost (in cells); or nil, the
 -- reason, how many were looked at, and the cell it got nearest the goal with the parents (for a way as near as it gets).
 -- `greed` above 1 heads for the goal harder: far fewer cells looked at, a way that may be a little longer. `via` (optional):
--- filled with the link each cell was reached by, when it was (an elevator, a bridge).
-local function Search(inst, sx, sy, tx, ty, cap, greed, every, via)
+-- filled with the link each cell was reached by, when it was (an elevator, a bridge). `keep` (optional): cells of the way you were on; they
+-- count as walked, so a new plan from a few steps off it doesn't swap to another way that's hardly shorter.
+local function Search(inst, sx, sy, tx, ty, cap, greed, every, via, keep)
   if not walked[inst] then BuildWalked(inst) end
   local links = Links(inst)
   local ax, ay = N.Cell(sx, sy)
@@ -333,7 +363,7 @@ local function Search(inst, sx, sy, tx, ty, cap, greed, every, via)
       if loose then for k in pairs(pg) do loose[k] = true end else loose = pg end
     end
   end
-  local gs, parent, closed = {}, {}, {}
+  local gs, parent, closed, been, ODD = {}, {}, {}, walked[inst] or {}, N.ODD
   local hk, hf, hn = {}, {}, 0
   local function Push(k, f)
     hn = hn + 1
@@ -368,7 +398,7 @@ local function Search(inst, sx, sy, tx, ty, cap, greed, every, via)
   local start = ax * 4096 + ay
   gs[start] = 0
   Push(start, Octile(ax, ay, bx, by))
-  local expanded, found = 0, false
+  local expanded, found, made = 0, false, 0
   local best, bestH = start, Octile(ax, ay, bx, by)
   while hn > 0 do
     local k = Pop()
@@ -382,17 +412,30 @@ local function Search(inst, sx, sy, tx, ty, cap, greed, every, via)
       if expanded > cap then return nil, "too far around to plan", expanded, best, parent, bestH end
       if expanded % every == 0 then yield() end
       local g = gs[k]
+      local onOdd = been[k] and Ground(inst, cx, cy) == 2
       for d = 1, 8 do
         local nx, ny = cx + DX[d], cy + DY[d]
         local s = State(inst, nx, ny)
         local nk = nx * 4096 + ny
         if s ~= 2 and (d <= 4 or (State(inst, cx + DX[d], cy) ~= 2 and State(inst, cx, cy + DY[d]) ~= 2))
           and (not Edge(inst, cx, cy, DX[d], DY[d]) or (loose and (loose[k] or loose[nk]))) then
-          local ng = g + STEP[d] * COST[s]
-          if not closed[nk] and (not gs[nk] or ng < gs[nk]) then
+          local cost, toll = COST[s], 0
+          if been[nk] then
+            cost = KNOWN
+            if not onOdd and Ground(inst, nx, ny) == 2 then toll = ODD end
+          elseif keep and keep[nk] then
+            cost = s == 0 and KNOWN or s ~= 1 and cost * 0.7 or cost
+          end
+          local ng = g + STEP[d] * cost + toll
+          local was = gs[nk]
+          if not closed[nk] and (not was or ng < was) then
+            if not was then
+              made = made + 1
+              if GROWS[made] then yield() end
+            end
             gs[nk] = ng
             parent[nk] = k
-            if via then via[nk] = nil end
+            if via and via[nk] then via[nk] = nil end
             Push(nk, ng + Octile(nx, ny, bx, by) * greed)
           end
         end
@@ -402,7 +445,7 @@ local function Search(inst, sx, sy, tx, ty, cap, greed, every, via)
         for e = 1, #lk do
           local ln = lk[e]
           local nk = ln[1]
-          local ng = g + ln[2]
+          local ng = g + ln[2] * COST[0] -- (as dear as walking that far)
           if not closed[nk] and (not gs[nk] or ng < gs[nk]) then
             gs[nk] = ng
             parent[nk] = k
@@ -422,7 +465,22 @@ function N.Length(inst, sx, sy, tx, ty, cap)
   if not N.Has(inst) then return nil, "no ground data for this continent", 0 end
   local goal, why, expanded, g = Search(inst, sx, sy, tx, ty, cap or 20000, 1.4, 250)
   if not goal then return nil, why, expanded or 0 end
-  return g * NS.NAV.cell * 0.97, nil, expanded
+  -- the yards themselves (the search's own cost counts steep ground and unknown ground as longer than they are); swimming counts three times
+  local parent, k, cost = why, goal, 0
+  local links = Links(inst)
+  while parent[k] do
+    local p = parent[k]
+    local dx, dy = abs(floor(k / 4096) - floor(p / 4096)), abs(k % 4096 - p % 4096)
+    if dx <= 1 and dy <= 1 then
+      cost = cost + (dx + dy == 2 and 1.4142 or 1) * (State(inst, floor(k / 4096), k % 4096) == 1 and 3 or 1)
+    else
+      local ln
+      for _, l in ipairs(links[p] or {}) do if l[1] == k then ln = l break end end
+      cost = cost + (ln and ln[2] or max(dx, dy))
+    end
+    k = p
+  end
+  return cost * NS.NAV.cell * 0.97, nil, expanded
 end
 
 -- Runs inside a coroutine (it yields now and then). Returns a list of points { x, y, water } from the start
@@ -430,11 +488,25 @@ end
 -- opts (all optional): cap and greed for the search; near = true: when there's no way all the way (a lift, a pass the
 -- ground data calls too steep, or too far round), the way as near as the ground allows, then a straight guess to the
 -- goal (that last point has guess = true, and the list has partial = the reason). Without `near`, that's a failure.
+-- keep: the way you were on (a list this gave before): the new one stays on it unless another is clearly shorter.
 function N.Find(inst, sx, sy, tx, ty, opts)
   if not N.Has(inst) then return nil, "no ground data for this continent" end
   opts = opts or {}
-  local via = {}
-  local goal, parent, expanded, best, bparent, bestH = Search(inst, sx, sy, tx, ty, opts.cap or N.MAX_EXPAND, opts.greed or 1.001, 200, via)
+  local via, keep = {}, nil
+  if opts.keep then
+    keep = {}
+    for q = 1, #opts.keep - 1 do
+      local a, b = opts.keep[q], opts.keep[q + 1]
+      if not b.guess then
+        local m = max(1, floor(sqrt((a[1] - b[1]) ^ 2 + (a[2] - b[2]) ^ 2) / 5))
+        for z = 0, m do
+          local gx, gy = N.Cell(a[1] + (b[1] - a[1]) * z / m, a[2] + (b[2] - a[2]) * z / m)
+          keep[gx * 4096 + gy] = true
+        end
+      end
+    end
+  end
+  local goal, parent, expanded, best, bparent, bestH = Search(inst, sx, sy, tx, ty, opts.cap or N.MAX_EXPAND, opts.greed or 1.1, 120, via, keep)
   local partial
   if not goal and opts.near and not opts.back
     and (parent == "no walkable way found" or parent == "you're standing somewhere the ground data calls blocked") then
@@ -496,11 +568,13 @@ function N.Find(inst, sx, sy, tx, ty, opts)
       i = i + 1
     else
       local ix, iy = floor(cells[i] / 4096), cells[i] % 4096
-      local swim = State(inst, ix, iy) == 1
+      local si = State(inst, ix, iy)
+      local swim, hard = si == 1, si > 2 and COST[si] or 0
       local j = i + 1
       while j < n and not via[cells[j + 1]] do
         local c = cells[j + 1]
-        if not Clear(inst, ix, iy, floor(c / 4096), c % 4096, swim or State(inst, floor(c / 4096), c % 4096) == 1) then break end
+        local sc = State(inst, floor(c / 4096), c % 4096)
+        if not Clear(inst, ix, iy, floor(c / 4096), c % 4096, swim or sc == 1, max(hard, sc > 2 and COST[sc] or 0)) then break end
         j = j + 1
         yield() -- (each look can run the length of the way: on open ground that added up to a stall)
       end

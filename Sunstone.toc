@@ -2,7 +2,7 @@
 ## Title: Sunstone
 ## Notes: Leveling helper: XP runs, gear upgrades for every slot, grind spots, gold, professions, factions, talent plans and the shortest quest route.
 ## Author: Malefactor2000
-## Version: 2.9.3
+## Version: 2.9.4
 ## Category: Quests
 ## X-License: GPL-3.0
 ## OptionalDeps: TomTom, Questie, QuestieDB, WellTrodden, Auctionator, ShortestPathForever
@@ -96,6 +96,8 @@ MapPins.lua
 QuestPins.lua
 ZoneMapData.lua
 ZoneMap.lua
+MapTiles.lua
+Terrain.lua
 Atlas.lua
 CampData.lua
 QuestFind.lua

@@ -9,7 +9,7 @@ NS.Finds = Fi
 local E = NS.Engine
 
 local MOST = { at = 3000, obj = 800, box = 300, fish = 120, qi = 3000, nm = 400, cells = 10, items = 60, news = 200 }
-local floor = math.floor
+local floor, max = math.floor, math.max
 local function List(t) return type(t) == "table" and t or {} end
 local function Off() return NS.db and NS.db.recOff end
 local function Count(t) local n = 0 for _ in pairs(t) do n = n + 1 end return n end
@@ -64,6 +64,51 @@ end
 -- Fights: where, how long, what XP
 ---------------------------------------------------------------------------
 local fight, fightN = {}, 0 -- [guid] = when it began
+local function Num(v) return type(v) == "number" and not (issecretvalue and issecretvalue(v)) and v or nil end
+local function Ask(fn, ...)
+  local ok, a, b = pcall(fn or error, ...)
+  if ok then return a, b end
+end
+-- a druid fights a different fight in each shape: BEAR, CAT, CASTER; anyone else: the class
+local function Style()
+  local _, class = UnitClass("player")
+  if class ~= "DRUID" then return type(class) == "string" and class or nil end
+  local form = Num(Ask(GetShapeshiftFormID))
+  return form == 1 and "CAT" or (form == 5 or form == 8) and "BEAR" or "CASTER"
+end
+-- this character's own fights, the newest counting most: NS.cdb[what][style][your level][how much higher] = { fights, sum }
+local KEEP = 10
+local function Own(what, style, L, d, v)
+  local t = List(NS.cdb[what])
+  NS.cdb[what] = t
+  t[style] = List(t[style])
+  local e = List(List(t[style][L])[d])
+  if type(e[1]) == "number" and e[1] >= KEEP then e[1], e[2] = e[1] * (1 - 1 / KEEP), e[2] * (1 - 1 / KEEP) end
+  t[style][L] = List(t[style][L])
+  t[style][L][d] = { (e[1] or 0) + 1, (e[2] or 0) + v }
+end
+-- What a fight cost you: health when it began and when it was over, where exactly one creature died in between. The game may keep health from
+-- addons (then there's nothing to go by): cdb.hpread says which, "number" or "hidden", when it began and when it ended.
+local hurt
+local function Health()
+  local hp, most = Num(Ask(UnitHealth, "player")), Num(Ask(UnitHealthMax, "player"))
+  return hp and most and most > 0 and hp / most or nil
+end
+function Fi.CombatOn()
+  hurt = nil
+  if Off() or not NS.cdb then return end
+  hurt = { hp = Health(), n = 0 }
+end
+function Fi.CombatOff()
+  local h = hurt
+  hurt = nil
+  if not h or not NS.cdb then return end
+  local left = Health()
+  NS.cdb.hpread = { h.hp and "number" or "hidden", left and "number" or "hidden" }
+  if not (h.hp and left) or UnitIsDeadOrGhost and UnitIsDeadOrGhost("player") then return end
+  local function Done() if h.n == 1 and h.k then Own("lost", h.k[1], h.k[2], h.k[3], max(0, h.hp - left)) end end
+  if h.n > 0 then Done() else hurt, h.over = h, true; C_Timer.After(1, function() if hurt == h then hurt = nil end Done() end) end -- (the kill can come a moment later)
+end
 function Fi.OnTarget() -- the target's health moved
   if Off() or not (UnitAffectingCombat and UnitAffectingCombat("player")) then return end
   if UnitCanAttack and not UnitCanAttack("player", "target") then return end
@@ -94,11 +139,16 @@ function Fi.OnKill(k, guid)
   if guid then fight[guid] = nil end
   local d = Diff(k)
   local _, class = UnitClass("player")
+  if hurt then
+    hurt.n = hurt.n + 1
+    hurt.k = d and not k.grouped and not k.elite and Style() and { Style(), k.pl, d } or nil
+  end
   if began and d and not k.grouped and not k.elite and type(class) == "string" then
     local secs = GetTime() - began
     if secs >= 1 and secs <= 180 then
       f.kt[class] = type(f.kt[class]) == "table" and f.kt[class] or {}
       Pair(f.kt[class], k.pl, d, 1, floor(secs * 10 + 0.5) / 10)
+      if class == "DRUID" and NS.cdb then Own("shapes", Style(), k.pl, d, floor(secs * 10 + 0.5) / 10) end -- (the shape it ended in)
     end
   end
   -- a creature Sunstone doesn't know: its name (a creature's, checked by its GUID; never a player's)
@@ -270,6 +320,8 @@ end
 function Fi:Init()
   Fi.DB()
   NS.On("UNIT_HEALTH", function(unit) if unit == "target" then Fi.OnTarget() end end)
+  NS.On("PLAYER_REGEN_DISABLED", function() NS.Safe("finds", Fi.CombatOn) end)
+  NS.On("PLAYER_REGEN_ENABLED", function() NS.Safe("finds", Fi.CombatOff) end)
   NS.On("LOOT_OPENED", function() NS.Safe("finds", Fi.OnLoot) end)
   NS.On("QUEST_COMPLETE", function() NS.Safe("finds", Fi.OnQuest) end)
   NS.On("MERCHANT_SHOW", function() C_Timer.After(1.2, function() NS.Safe("finds", Fi.OnVendor) end) end)

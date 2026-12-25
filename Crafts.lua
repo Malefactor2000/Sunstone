@@ -312,6 +312,7 @@ local function Plannable(r)
   if P.Known(r) or r.st then return 0, "known", 0 end
   if not r.ri then
     local t, fee = E.Teacher(r.prof, r.s)
+    if r.tr and not fee then fee = r.tr > 1 and r.tr or ((r.k or 0) < 100 and 500 or 2000) end -- (not seen: what trainers ask for the ones like it)
     if not t and not fee then return nil end
     return fee or 0, "trainer", (fee or 0) + 45 * K.Rate()
   end

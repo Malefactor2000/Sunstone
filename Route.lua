@@ -88,7 +88,7 @@ local function T(ctx, a, b) -- seconds between two spots (0 = where you are)
   local M, k = ctx.M, a * ctx.K + b
   local v = M[k]
   if not v then
-    v = ctx.travel(ctx.spots[a], ctx.spots[b]) or huge
+    v = (ctx.travel(ctx.spots[a], ctx.spots[b]) or huge) + (ctx.spots[a].after or 0) + (ctx.spots[b].after or 0) -- (after: a dock's way on)
     M[k] = v
     M[b * ctx.K + a] = v
   end
@@ -648,6 +648,20 @@ local function MatchObjectives(lists, objectives)
 end
 
 local CLUSTER_R = 120 -- yards: spawns closer than this count as one camp
+-- On the way to a dungeon: is this one on it? In your zone or the dungeon's, or hardly a detour. Anything else comes after the run: you'll be off
+-- to hand in what you did inside anyway, and going there first is a zone left half done and come back to (the user, 25 December 2026).
+R.BY_THE_DOOR = 120 -- seconds of detour
+local function OnTheWay(nd, here, door)
+  local T = NS.Travel
+  if nd.kind == "travel" then return false end
+  local function Same(a, b) return a ~= nil and b ~= nil and (a == b or T ~= nil and T.Canon ~= nil and T.Canon(a) == T.Canon(b)) end
+  for _, c in ipairs(nd.cands or {}) do
+    if c.m == nil or Same(c.m, here.m) or Same(c.m, door.m) then return true end
+    if T and T.Seconds and c.wx and here.wx and T.Seconds(here, c) + T.Seconds(c, door) - T.Seconds(here, door) <= R.BY_THE_DOOR then return true end
+  end
+  return false
+end
+
 local function Candidates(points, here)
   local clusters = {}
   for _, p in ipairs(points) do
@@ -782,6 +796,13 @@ local function OnRoute(q)
     or (NS.XPRun ~= nil and NS.XPRun.InRun(q.id) and not SwitchedOff(q.id) and not q.failed)
 end
 R.OnRoute = OnRoute
+function R.Picking(qid) -- a stop on the route right now to pick this one up?
+  if not NS.cdb.route.enabled then return false end
+  for _, s in ipairs(R.stops or {}) do
+    if s.node.kind == "pickup" and s.node.quest and s.node.quest.id == qid then return true end
+  end
+  return false
+end
 local function InLog(qid) for _, q in ipairs(QuestLog()) do if q.id == qid then return q end end end
 function R.Excluded(qid)
   local q = InLog(qid)
@@ -1083,16 +1104,19 @@ local function TravelNode(nodes, elsewhere)
   end
   for k = 1, math.min(#spots, 6) do
     local sp = spots[k]
-    local cands, seen = {}, {}
+    local cands, seen, least = {}, {}, nil
     for _, f in ipairs(froms) do
       local ok, dock = pcall(T.Dock, f, { m = sp.p.m, x = sp.p.x * 100, y = sp.p.y * 100 })
       local at = ok and dock and string.format("%d:%.1f,%.1f", dock.m, dock.x, dock.y)
       if at and not seen[at] then
         seen[at] = true
-        cands[#cands + 1] = { wx = dock.wx, wy = dock.wy, inst = dock.inst, m = dock.m, x = dock.x / 100, y = dock.y / 100, n = 1, label = dock.label, how = dock.how }
+        cands[#cands + 1] = { wx = dock.wx, wy = dock.wy, inst = dock.inst, m = dock.m, x = dock.x / 100, y = dock.y / 100, n = 1, label = dock.label, how = dock.how, after = dock.rest or 0 }
+        if not least or (dock.rest or 0) < least then least = dock.rest or 0 end
       end
     end
     if #cands > 0 then
+      -- (the nearest dock isn't the one to take when its boat lands you half a continent further off: only the difference counts)
+      for _, c in ipairs(cands) do c.after = c.after - least end
       return { kind = "travel", quest = { title = sp.title or "?" }, label = cands[1].label, how = cands[1].how, dest = { m = sp.p.m, x = sp.p.x * 100, y = sp.p.y * 100 }, key = "travel", deps = deps, ready = #deps == 0, work = 0,
                hold = 0, cands = cands }
     end
@@ -1125,6 +1149,18 @@ end
 
 -- A quest that isn't in the log yet, whole: pick it up, do it, hand it in (each after the one before). false = not all of its places are known
 -- here (what is known is still added, down to just picking it up).
+local function FoeLevel(e) -- the level of the weakest creature that will do for it (nil: nothing to fight, or nobody knows)
+  local ids = e and (e.kind == "npc" and not e.deed and e.ids or e.kind == "item" and type(IDB.Get(e.ids[1], "objectDrops")) ~= "table" and IDB.Get(e.ids[1], "npcDrops")) or nil
+  local best
+  for k = 1, type(ids) == "table" and math.min(#ids, 30) or 0 do
+    local lo, hi = NDB.Get(ids[k], "minLevel"), NDB.Get(ids[k], "maxLevel")
+    if type(lo) == "number" and lo > 0 then
+      local mid = (lo + (type(hi) == "number" and hi >= lo and hi - lo <= 6 and hi or lo)) / 2
+      if not best or mid < best then best = mid end
+    end
+  end
+  return best
+end
 local function Wanted(qid) -- how many of each thing it wants: own data (Questie doesn't say)
   local out = { npc = {}, object = {}, item = {} }
   local own = NS.QuestDB.own and NS.QuestDB.own.Quest
@@ -1185,7 +1221,7 @@ function R.QuestNodes(qid, here, nodes, elsewhere, unknown, free)
     end
     local work, n = Work(o, e)
     nodes[#nodes + 1] = { kind = "obj", quest = q, label = label, cands = cands, key = qid .. ":" .. key, deps = { first }, work = work,
-                          kills = kills and n or nil, ql = q.level > 0 and q.level or nil }
+                          kills = kills and n or nil, foe = n and FoeLevel(e) or nil, ql = q.level > 0 and q.level or nil }
     deps[#deps + 1] = #nodes
   end
   local seen = {}
@@ -1400,12 +1436,25 @@ function R.BuildNodes(here)
     if nodes[first] and nodes[first].kind == "pickup" then nodes[first].deps = deps end
   end
   if NS.LevelGuide and not R.skipped.guide then -- the leveling guide's trainer, or a dungeon's door once its quests are picked up
-    local p, label, title, last = NS.LevelGuide.Stop()
+    local p, label, title, first = NS.LevelGuide.Stop()
     if p and p.wx then
       local cands, deps = Candidates({ p }, here), {}
-      if last then for i, nd in ipairs(nodes) do if nd.kind ~= "sell" then deps[#deps + 1] = i end end end
+      -- (only the dungeon's own quests come before its door. With everything on the route before it, a hand-in in Thunder Bluff sent the way
+      -- out of Ashenvale and back: the user, 25 December 2026)
+      if first then for i, nd in ipairs(nodes) do if (nd.kind == "pickup" or nd.kind == "obj") and nd.quest and first[nd.quest.id] then deps[#deps + 1] = i end end end
       if #cands > 0 then
         nodes[#nodes + 1] = { kind = "visit", quest = { title = title }, label = label, cands = cands, key = "guide", deps = deps, ready = #deps == 0, work = 40, hold = 0.2 }
+        if first then
+          local d, own = #nodes, {}
+          for _, i in ipairs(deps) do own[i] = true end
+          for i = 1, d - 1 do
+            local nd = nodes[i]
+            if not own[i] and nd.kind ~= "sell" and not OnTheWay(nd, here, p) then
+              nd.deps = nd.deps or {}
+              nd.deps[#nd.deps + 1] = d
+            end
+          end
+        end
       else Away(elsewhere, unknown, { p }, title, label) end
     end
   end
@@ -1705,6 +1754,9 @@ function R.Compute(force)
   end
   R.sig, R.status = sig, nil
   local here = { wx = wx, wy = wy, inst = inst }
+  -- (and which zone that's in: without it the way to the first stop always counted as a walk, next to a flight master too)
+  local zx, zy, zm = hbd:GetPlayerZonePosition()
+  if zx and zm then here.m, here.x, here.y = zm, zx, zy end
   local ghost = IsGhost()
   local corpse = ghost and CorpseSpot(hbd) or nil
   if corpse and corpse.inst ~= inst then corpse = nil end

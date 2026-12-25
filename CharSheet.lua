@@ -127,6 +127,7 @@ function CS.Live(fresh)
   -- Cat (1), Bear (5) and Dire Bear Form (8) hit with the weapon's damage a second at the form's own speed (Forever's rule)
   local form = class == "DRUID" and N(Call(GetShapeshiftFormID))
   s.form = form == 1 or form == 5 or form == 8 or nil
+  s.shape = class == "DRUID" and (form == 1 and "CAT" or s.form and "BEAR" or "CASTER") or nil
   if N(olo) and N(ohi) and s.speed2 then s.olo, s.ohi = olo, ohi end
   local rs, rlo, rhi = Call(UnitRangedDamage, "player")
   if N(rs) and rs > 0 and N(rlo) and N(rhi) and rhi > 0 then s.rspeed, s.rlo, s.rhi = rs, rlo, rhi end
@@ -351,9 +352,9 @@ function CS.MeleeHit(you, them, bonus) -- missed, dodged (from behind it's all y
   return 1 - math.max(0, miss - (bonus or 0)) / 100 - dodge / 100
 end
 
----------------------------------------------------------------------------
--- Spells
----------------------------------------------------------------------------
+-- You alone against an ordinary enemy of a level: seconds to bring it down, and the share of your health it costs you. An estimate, from your
+-- own spells, weapon, health and mana as they are now: a caster opens from range and stops casting when the mana's gone, a fighter's rage or
+-- energy counts as a part on top of the swings, a pet takes most of the blows. (A druid of 9 was sent after what she couldn't kill, 25 December.)
 local function Knows(id)
   for _, fn in ipairs({ IsPlayerSpell or false, IsSpellKnown or false, C_SpellBook and C_SpellBook.IsSpellKnown or false }) do
     if fn then
@@ -363,6 +364,181 @@ local function Knows(id)
   end
   return false
 end
+CS.OPEN = 4.3      -- seconds an enemy needs to cover 30 yards
+CS.SPECIALS = { WARRIOR = 1.8, ROGUE = 1.8, PALADIN = 1.4, SHAMAN = 1.2, DRUID = 1.25 } -- what comes on top of plain swings (a druid's in a form)
+-- A druid out of form who can turn into a bear, as that bear. The forms' passive spells in Forever's own files (1178, 9635): armor from gear
+-- +180% (Dire: +360%), 20 health and 18 more each level (600 and 32), 30 Attack Power and 3 a level (120 and 3).
+function CS.AsBear(s)
+  if s.class ~= "DRUID" or s.form then return nil end
+  local b = Knows(9634) and { 3.6, 600, 32, 120, 40 } or Knows(5487) and { 1.8, 20, 18, 30, 10 }
+  if not b or not s.hp or not s.speed then return nil end
+  local o, up, skin = {}, math.max(0, s.L - b[5]), 2 * (s.agi or 0)
+  for k, v in pairs(s) do o[k] = v end
+  o.form, o.shape, o.armor, o.hp = true, "BEAR", (s.armor or 0) + math.max(0, (s.armor or 0) - skin) * b[1], s.hp + b[2] + b[3] * up
+  local more = (b[4] + 3 * up) / 14 * s.speed
+  o.lo, o.hi = (s.lo or 0) + more, (s.hi or 0) + more
+  return o
+end
+function CS.Duel(them, s)
+  s = s or CS.Live()
+  if not s.hp or s.hp <= 0 then return nil end
+  local bear = CS.AsBear(s)
+  if bear then
+    local t, share, lead = CS.Fight(them, s)
+    bear.lead = lead -- (spells while it runs at you, then the bear)
+    local t2, share2 = CS.Fight(them, bear)
+    if share2 < share then return t2, share2 end
+    return t, share
+  end
+  return CS.Fight(them, s)
+end
+function CS.Fight(them, s)
+  local en, L = CS.Enemy(them), s.L
+  local swing = CS.Hit(s.lo, s.hi, s.speed) or 0
+  swing = swing * (1 - CS.Reduction(en.armor, L)) * CS.MeleeHit(L, them, s.hit) * (1 + (s.mcrit or 0) / 100)
+  local shot = s.class == "HUNTER" and CS.Hit(s.rlo, s.rhi, s.rspeed) or 0
+  shot = shot * (1 - CS.Reduction(en.armor, L)) * CS.MeleeHit(L, them, s.rhit) * (1 + (s.rcrit or 0) / 100)
+  -- the spell to cast over and over, and what's worth putting in between: what has a cooldown, and what works over time
+  local fill, extra = nil, {}
+  for _, k in ipairs(s.form and {} or CS.Known()) do -- (no spells in an animal's shape)
+    local x = CS.Cast(k.id, k.e, s, en)
+    if x.kind == "damage" and (x.power or 0) == 0 and not x.weapon and not (s.mana and x.cost and x.cost > s.mana) then
+      local now = math.max(0, x.avg - x.dot * x.chance)
+      if x.cd <= 1.5 and now > 0 and (not fill or now / x.time > fill.now / fill.time) then fill = { now = now, time = x.time, cost = x.cost or 0, far = x.cast > 0 } end
+      if x.dot > 0 or x.cd > 1.5 and x.cd <= 30 then extra[#extra + 1] = { avg = x.avg, time = x.time, cost = x.cost or 0, cd = math.max(x.cd, x.dot > 0 and x.dotSecs or 0) } end
+    end
+  end
+  -- a pet that holds the enemy: a hunter's (Tame Beast), a warlock's Voidwalker; the Imp only helps to kill
+  local pet = s.class == "HUNTER" and Knows(1515) or s.class == "WARLOCK" and Knows(697)
+  local help = pet or s.class == "WARLOCK" and Knows(688)
+  local lead = 0 -- what lands before it's on you, for no more than half the mana
+  if fill and fill.far then
+    local n = 1 + math.floor(CS.OPEN / (fill.time + 0.4))
+    if fill.cost > 0 then n = math.min(n, math.floor((s.mana or 0) * 0.5 / fill.cost)) end
+    lead = n * fill.now
+  end
+  local function Fight(cast) -- half a second at a time: seconds, seconds of blows taken
+    local hp, mana, t, busy, ready, coming = en.hp / (help and 1.25 or 1) - (s.lead or 0), s.mana or 0, 0, 0, {}, 0
+    local per = cast and shot or math.max(swing * ((s.class ~= "DRUID" or s.form) and CS.SPECIALS[s.class] or 1), shot)
+    local far = cast and fill and fill.far or shot > 0
+    local met = far and CS.OPEN + (fill and cast and fill.time or 0) or 0 -- when it's on you
+    -- a cast's damage comes at its end; between two there's always a moment, and blows push a cast back
+    local function Start(dmg, cost, time)
+      mana, busy, coming = mana - cost, time * (t > met and not pet and 1.3 or 1) + 0.4, dmg
+    end
+    while t < 240 do
+      if busy <= 0 then
+        hp, coming = hp - coming, 0
+        if hp <= 0 then break end
+        local done
+        for i, x in ipairs(extra) do
+          if (ready[i] or 0) <= t and x.cost <= mana and hp > x.avg * 0.5 and (not fill or not cast or x.avg / x.time > fill.now / fill.time) then
+            Start(x.avg, x.cost, x.time)
+            ready[i], done = t + x.cd, true
+            break
+          end
+        end
+        if not done and cast and fill and fill.cost <= mana then Start(fill.now, fill.cost, fill.time) done = true end
+        if not done and cast then hp = hp - math.max(swing, shot) * 0.5 end
+      end
+      if not cast then hp = hp - per * 0.5 end
+      if hp <= 0 then break end
+      t, busy = t + 0.5, busy - 0.5
+    end
+    return t, math.max(0, t - met)
+  end
+  local blow = en.hit / en.speed * (1 - CS.Reduction(s.armor or 0, them)) * math.max(0.3, 0.95 - ((s.dodge or 0) + (s.parry or 0)) / 100) * (pet and 0.35 or 1)
+  local t, under = Fight(false)
+  if fill then
+    local t2, u2 = Fight(true)
+    if u2 < under then t, under = t2, u2 end
+  end
+  local real, raw = CS.Real(s), under * blow / s.hp
+  local lost = CS.Lost(s)
+  if lost then return t * real, raw * lost, lead end
+  -- (a slow bear isn't a bear in trouble: 25 December, 31 to 39 seconds a fight while the skill was low, and about 80% of the health left)
+  if s.shape == "BEAR" then return t * real, raw * math.min(1, real), lead end
+  return t * real, (under + t * (real - 1)) * blow / s.hp, lead
+end
+-- How long fights near your level really took your class (your own characters', else what players shared) against the estimate for them
+local real, realAt, asking
+local shaped = {} -- [a druid's shape] = { what, when }
+-- A druid's shapes apart (slow fights as a caster say nothing about the bear): this character's own in that shape, level for level
+local function RealShape(s)
+  local m = shaped[s.shape]
+  if m and GetTime() - m[2] < 60 then return m[1] end
+  local own, n, got, est = List(List(NS.cdb and NS.cdb.shapes)[s.shape]), 0, 0, 0
+  m = { 1, GetTime() }
+  shaped[s.shape] = m
+  asking = true
+  for l = math.max(1, s.L - 2), s.L do
+    for d = -3, 2 do
+      local e = List(List(own[l])[d])
+      if type(e[1]) == "number" and type(e[2]) == "number" then
+        local ok, t = pcall(CS.Fight, math.max(1, s.L + d), s)
+        if ok and type(t) == "number" and t > 0 then n, got, est = n + e[1], got + e[2], est + e[1] * t end
+      end
+    end
+  end
+  asking = nil
+  if n >= 3 and est > 0 then m[1] = 1 + (math.max(0.4, math.min(1.8, got / est)) - 1) * n / (n + 6) end
+  return m[1]
+end
+-- What this character's own fights really cost in health, against the estimate: nil until there are some (or while the game hides health)
+local lostMemo = {} -- [style] = { what, when }
+function CS.Lost(s)
+  local key = s.shape or s.class
+  if asking or not key then return nil end
+  local m = lostMemo[key]
+  if m and GetTime() - m[2] < 60 then return m[1] end
+  local own, n, got, est = List(List(NS.cdb and NS.cdb.lost)[key]), 0, 0, 0
+  m = { nil, GetTime() }
+  lostMemo[key] = m
+  asking = true
+  for l = math.max(1, s.L - 2), s.L do
+    for d = -3, 2 do
+      local e = List(List(own[l])[d])
+      if type(e[1]) == "number" and type(e[2]) == "number" then
+        local ok, _, share = pcall(CS.Fight, math.max(1, s.L + d), s)
+        if ok and type(share) == "number" and share > 0 then n, got, est = n + e[1], got + e[2], est + e[1] * share end
+      end
+    end
+  end
+  asking = nil
+  if n >= 3 and est > 0 then m[1] = 1 + (math.max(0.15, math.min(2.5, got / est)) - 1) * n / (n + 3) end
+  return m[1]
+end
+function CS.Real(s)
+  if asking then return 1 end
+  if s.shape and (s.shape ~= "CASTER" or Knows(5487) or Knows(9634)) then return RealShape(s) end
+  if real and GetTime() - realAt < 60 then return real end
+  local secs, n = nil, nil
+  if NS.LevelGuide then secs, n = NS.LevelGuide.FightSecs() end
+  real, realAt = 1, GetTime()
+  if type(secs) == "number" and type(n) == "number" then
+    asking = true -- (those fights: a level below you, on the whole)
+    local ok, t = pcall(CS.Duel, math.max(1, s.L - 1), s)
+    asking = nil
+    if ok and type(t) == "number" and t > 0 then real = 1 + (math.max(0.7, math.min(1.8, secs / t)) - 1) * n / (n + 15) end
+  end
+  return real
+end
+-- How many levels above you (below: less than nothing) an ordinary enemy can be and still leave you standing with some health to spare
+CS.SPARE = 0.8
+function CS.Reach(most)
+  local s, best = CS.Live(), nil
+  for d = -3, most or 4 do
+    local _, share = CS.Duel(s.L + d, s)
+    if not share then return nil end
+    if share > CS.SPARE then break end
+    best = d
+  end
+  return best or -3
+end
+
+---------------------------------------------------------------------------
+-- Spells
+---------------------------------------------------------------------------
 -- the best rank you know of each spell that deals damage or heals
 local knownList, knownAt
 function CS.Known()
@@ -844,7 +1020,7 @@ function CS.StatRows(s0, s1)
   H("Staying alive")
   Add("Health", s0.hp, s1.hp, int, function()
     T("Health: " .. int(s1.hp), C.accent)
-    T(string.format("An ordinary level %d enemy hits for about %d every %.1f seconds before armor: about %d hits, %d seconds, to bring you down.", enemy.L, enemy.hit + 0.5, enemy.speed,
+    T(string.format("An ordinary level %d enemy hits for about %d every %.1f seconds before armor: about %d hits, %d seconds, to bring you down. (Classic's numbers: Forever's own aren't known, and may be lower.)", enemy.L, enemy.hit + 0.5, enemy.speed,
       math.ceil(s1.hp / math.max(1, enemy.hit * (1 - CS.Reduction(s1.armor or 0, enemy.L)))), math.ceil(s1.hp / math.max(1, enemy.hit * (1 - CS.Reduction(s1.armor or 0, enemy.L)))) * enemy.speed))
   end)
   Add("Armor", s0.armor, s1.armor, int, function()

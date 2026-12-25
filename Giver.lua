@@ -14,13 +14,22 @@ local note, open -- the frame; what it's showing for: "gossip", "quest" or "flig
 
 function Gv.On() return not (NS.db and NS.db.giverNote == false) end
 
--- true / false and a few words why; nil when Sunstone has nothing to say about it
+-- true / false and a few words why, true = no hurry: take it while you're here, it waits in your log; nil when Sunstone has nothing to say about it
 function Gv.Advice(id)
+  local Lg = NS.LevelGuide
+  if Lg and Lg.Waiting() then return nil end -- (between two steps)
+  local yes, why, later = Gv.Judge(id)
+  -- the route and this note never disagree: what the route sends you here for (an event's, your goal's) is one to take
+  if (yes == false or later and why ~= "for a later step") and NS.Route.Picking(id) then return true, "on your route" end
+  return yes, why, later
+end
+function Gv.Judge(id)
   local Lg, X = NS.LevelGuide, NS.XPRun
   if Lg and Lg.Following() then return Lg.Advice(id) end
   if X and X.On() then
     if X.Never(id) then return false, "you switched it off" end
     if X.Picked(id) then return true end
+    if X.CanWait(id) then return true, nil, true end
     return false, "not on your round"
   end
 end
@@ -33,15 +42,21 @@ end
 
 -- The note's text for the quests on offer, or nil (nothing to say, or the one quest there is to be taken anyway is already clear)
 function Gv.Text(ids)
-  local take, leave = {}, {}
+  local take, later, leave = {}, {}, {}
   table.sort(ids, function(a, b) return a < b end)
   for _, id in ipairs(ids) do
-    local yes, why = Gv.Advice(id)
-    if yes then take[#take + 1] = Line(id, why) elseif yes == false then leave[#leave + 1] = Line(id, why) end
+    local yes, why, wait = Gv.Advice(id)
+    local l = yes and (wait and later or take) or yes == false and leave
+    if l then l[#l + 1] = Line(id, why) end
   end
-  if #take + #leave == 0 then return nil end
+  if #take + #later + #leave == 0 then return nil end
   local out = {}
   if #take > 0 then out[#out + 1] = C("good", "Take") out[#out + 1] = table.concat(take, "\n") end
+  if #later > 0 then -- (the log holds 40: taken while you're here, it saves the way back)
+    if #out > 0 then out[#out + 1] = " " end
+    out[#out + 1] = C("good", "Take for later") .. C("dim", "  room for " .. NS.XPRun.LogRoom() .. " more")
+    out[#out + 1] = table.concat(later, "\n")
+  end
   if #leave > 0 then
     if #out > 0 then out[#out + 1] = " " end
     out[#out + 1] = C("warn", "Leave for now")
@@ -234,7 +249,7 @@ function Gv:Init()
 end
 
 NS.Setting("Leveling guide", "Notes at quest givers",
-  "Beside a quest giver's window: which of their quests to take now and which to leave, and why. Needs the leveling guide or the XP run on.",
+  "Beside a quest giver's window: which of their quests to take now, which to take for later and which to leave, and why. Needs the leveling guide or the XP run on.",
   function() return Gv.On() end, function(v) NS.db.giverNote = v and true or false if not v then Gv.Hide() end end)
 NS.Setting("Leveling guide", "Where to fly, at flight masters",
   "Beside the flight map: which point to fly to for your route's next stop, with a star over it, or that walking is better.",

@@ -79,6 +79,35 @@ function Tr.Target()
   end
 end
 
+-- How far along the trail (from bx, by, on its stretch bi) the arrow can aim: not across a corner. Around a bend, 35 yards on is often
+-- straight over the hill the trail goes round (25 December 2026: "wanting me to try and run up mountains").
+local AIMS = { 1, 0.6, 0.35 } -- shares of the usual distance; none of them clear: back to the line itself, or a step on when you're on it
+local seen = {}
+function Tr.Seen(px, py, yards, bi, bx, by, off)
+  local N = NS.Nav
+  local inst = plan and plan.inst
+  if not (N and N.Clear and inst and N.Has(inst)) or (NS.Layers and NS.Layers.Token()) then return yards end
+  local ax, ay = N.Cell(px, py)
+  if seen.x == ax and seen.y == ay and seen.path == path and seen.bi == bi then return yards * seen.by end
+  local sa = N.State(inst, ax, ay)
+  local share = off > 4 and 0 or 0.2
+  for k = 1, #AIMS do
+    local need, x, y, i = yards * AIMS[k], bx, by, bi
+    while path[i + 1] do
+      local ex, ey = path[i + 1][1], path[i + 1][2]
+      local seg = Dist(x, y, ex, ey)
+      if seg >= need and seg > 0 then x, y = x + (ex - x) * need / seg, y + (ey - y) * need / seg break end
+      need, x, y, i = need - seg, ex, ey, i + 1
+    end
+    local cx, cy = N.Cell(x, y)
+    local sc = N.State(inst, cx, cy)
+    if sa == 2 or sc == 2 then share = AIMS[k] break end -- (the data knows nothing of the ground here)
+    if N.Clear(inst, ax, ay, cx, cy, sa == 1 or sc == 1, max(sa > 2 and N.COST[sa] or 0, sc > 2 and N.COST[sc] or 0)) then share = AIMS[k] break end
+  end
+  seen = { x = ax, y = ay, path = path, bi = bi, by = share }
+  return yards * share
+end
+
 -- The spot `yards` further along the trail and how far is left to walk, for the arrow (nil: no trail to tx, ty, or only a straight line)
 function Tr.Ahead(px, py, yards, tx, ty)
   if not Leads(tx, ty) or path.gray then return nil end
@@ -93,6 +122,7 @@ function Tr.Ahead(px, py, yards, tx, ty)
     if d < best then best, bi, bx, by = d, i, qx, qy end
   end
   if best > OFF_PATH * 2 then return nil end
+  yards = Tr.Seen(px, py, yards, bi, bx, by, best)
   local left, need, ox, oy = best, yards, nil, nil
   local note, noteAt
   local x, y = bx, by
@@ -179,19 +209,20 @@ local function DrawWorld(px, py, inst)
 end
 
 -- Down in Undercity (or going there), the floors' own data plans the way (Layers.lua); everywhere else the outdoor ground
-local function Plan(inst, px, py, tx, ty, m)
+local function Plan(inst, px, py, tx, ty, m, keep)
   local Ly = NS.Layers
   if Ly then
     local pts, why = Ly.Find(inst, px, py, tx, ty, m)
     if pts or why ~= "skip" then return pts, why end
   end
-  return NS.Nav.Find(inst, px, py, tx, ty, { near = true }) -- (no way all the way: as near as the ground allows, then gray)
+  return NS.Nav.Find(inst, px, py, tx, ty, { near = true, keep = keep }) -- (no way all the way: as near as the ground allows, then gray)
 end
 
 local function Start(inst, px, py, tx, ty, title, m, why)
+  local keep = why and path and not path.gray and #path >= 2 and Dist(path[#path][1], path[#path][2], tx, ty) < 60 and path or nil
   plan = { inst = inst, tx = tx, ty = ty, title = title, m = m, down = NS.Layers and NS.Layers.Token(),
            from = Dist(px, py, tx, ty), at = Now(), sx = px, sy = py }
-  job = coroutine.create(function() return Plan(inst, px, py, tx, ty, m) end)
+  job = coroutine.create(function() return Plan(inst, px, py, tx, ty, m, keep) end)
   Tr.status = (why and ("Re-planning (" .. why .. ") to ") or "Planning a way to ") .. (title or "your destination") .. "..."
 end
 

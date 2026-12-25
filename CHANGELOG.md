@@ -1,5 +1,37 @@
 # Changelog
 
+## 2.9.4
+
+- Your quest log holds 40, and Sunstone now counts on that. Quests that are slow for what they pay wait in your log, off the route, instead of being marked for dropping. It only suggests dropping any when 6 or fewer slots are left, or when a quest has failed. Quests you dropped on its advice before are offered again.
+- Leveling guide: quests for later steps go on the route when their giver is on your way, and the note at a quest giver has a third group, "Take for later", with how much room your log has. No more leaving a quest behind and being sent back for it.
+- Leveling guide: on the way to a dungeon, the route finishes the dungeon's zone before leaving it. Stops elsewhere (a hand-in in Thunder Bluff, say) come after the run.
+- Fixed: the quests of most dungeons counted for less than half of what Forever pays (Blackfathom Villainy is 7,850 XP, not 1,650). Dungeons and their quests now count what they're worth, finished ones included.
+- A dungeon step lists all of the dungeon's quests for you: the ones to get first, the ones given inside and the ones a drop starts, with a reminder in chat when you go in.
+- Fixed: the way to the route's first stop always counted as a walk, even with a flight master beside you, so the first stop could be the wrong one.
+- A flight master you haven't used yet now counts as a way out of a zone: you learn it standing there.
+- Leveling guide: long slogs (heaps of kills for little XP, or three and more kinds of things to carry) and quests that need something only a profession makes count for less, so better zones win.
+- Leveling guide: kills on the way now count, along with the time they take, when the run goes through a zone about your level.
+- Leveling guide: a plan that leaves a zone and comes back later for its dungeon has to be clearly faster to win, and a dungeon you have no quests for has to pay about as well as questing. Quests ready to hand in right outside a dungeon go before a trip to your trainer.
+- Fixed: for a place across the sea the route could choose the nearest dock even when its boat lands you far from where you're going.
+- Winter Veil page: the Green Helper Box can't be used yet ("This spell is not available to you"); many players report it and there's no fix yet, so keep the box.
+- New: the real land on the smooth map. Zoom in past a zone's size and the drawn map gives way to the game's own pictures of the world from above: roads, rope bridges, camps and rooftops, and the caves and mines inside the hills, where they really are. The Land button at the bottom of the map picks "real up close", "real" or "drawn". The map also zooms in closer than before.
+- Zephras Isle's map is no longer a blur: it always shows the real land.
+- New setting, off by default: Sunstone's smooth map everywhere even with MapUtils on (Settings, On the world map).
+- Leveling guide: it sent every class after creatures up to three levels above it. Now it works out what this character can beat alone with health to spare, from its own spells, weapon, armor, health and mana (what the fight costs you, not how long it takes), and goes by the creatures' own levels, not only the quest's. The step shows the highest level it will send you to.
+- New on the guide's current step: "Easier", for when the enemies are still too strong. It takes a level off for your next two levels and plans again; "Usual" goes back.
+- Fixed: while the leveling guide worked out your next step, the route went back to an older choice of quests, so it could lead you to a quest giver whose note then said to leave that quest. Between steps the route now shows only what's ready to hand in and says the next step is on its way, and the note never says to leave a quest the route sent you for.
+- A step planned earlier that turns out too hard for you now is planned again by itself, and so is a killing step once you can take on more than when it was planned.
+- Leveling guide: a plan with more plain killing now has to be clearly faster (5%) to win. It could trade a whole zone's quests for hours at one camp to save a minute or two on paper.
+- Fixed: Skip on a trip to your trainer brought the same step straight back. It now waits until your next level.
+- Leveling guide: a killing step now puts its best camp on the route, with the trail and the arrow, until you're there. Before, the map stayed empty.
+- Trail and arrow: steep ground now counts. Any slope you could just about climb used to count the same as a road, so the way could run you at a mountainside; now it goes round steep slopes and keeps off the foot of cliffs where it can, and prefers ground you've walked. The arrow no longer points across a corner at the hill the trail goes round. After a fight or a detour the trail stays on the way you were on unless another is clearly shorter. A ledge you once hopped down no longer counts as a way back up.
+- Druids: fights in Bear Form, Cat Form and as a caster are timed apart, for each character. Slow fights from before Bear Form no longer make the guide think the bear is weak. Your newest fights count most, and a long fight in Bear Form isn't taken for a dangerous one.
+- Fixed: 30 recipes were listed as patterns to buy or find, though trainers teach them in Forever: among them the rare boots from skill 35 (Moonglow Boots, Murloc Scale Shoes, Black Whelp Slippers, Dark Leather Boots and the copper ones), the rare belts and slippers from 150, and the two Novice sashes. The crafting plans can use them now too.
+- Druid page: the forms have their own weapon skill, Feral Combat, which starts at 1 and goes up as you fight in form.
+- New guide: Spectral Magister's Commission, a ghost sword from Shen'dralas you have to die for (Guide tab, Forever's systems), with notes on each of its quests and the two other weapons you can choose instead.
+- Guide, The Dawn Waker: the sword's numbers, which classes can wield it and whether it's worth the trouble.
+- New: when you open a profession trainer, Sunstone remembers what they teach, so a recipe the data gets wrong corrects itself.
+
 ## 2.9.3
 
 - Leveling guide: a finished quest was kept off the route when the plan had it for a later step, even with the one who takes it right next to you. Now it shows as soon as handing it in is worth the short walk, and finished quests within about 30 seconds of you come before the route leaves town.

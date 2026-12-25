@@ -46,15 +46,24 @@ function Gd.SeeTrainer()
   local t = Seen()
   t[class] = type(t[class]) == "table" and t[class] or {}
   local n = 0
+  local craft = IsTradeskillTrainer and GetTrainerServiceSkillReq and IsTradeskillTrainer()
+  if craft then NS.db.taught = type(NS.db.taught) == "table" and NS.db.taught or {} end
   for i = 1, math.min(GetNumTrainerServices() or 0, 400) do
     local name, rank = GetTrainerServiceInfo(i)
     local cost = GetTrainerServiceCost(i)
+    if craft and type(name) == "string" then
+      local prof, need = GetTrainerServiceSkillReq(i)
+      if type(prof) == "string" and type(need) == "number" and E.Data().recipes[prof] then
+        NS.db.taught[prof .. "|" .. name .. "|" .. need] = type(cost) == "number" and cost or 0
+      end
+    end
     if type(name) == "string" and type(cost) == "number" and cost > 0 then
       local r = tonumber(tostring(rank or ""):match("%d+")) or 0
       t[class][name .. "|" .. r] = cost
       n = n + 1
     end
   end
+  if craft then E.ApplyTaught() end
   if n > 0 and NS.Window and NS.Window.DataChanged then NS.Window.DataChanged() end
 end
 -- copper, and true when it's a price you've seen yourself
@@ -596,5 +605,6 @@ function Gd.Rows()
 end
 
 function Gd:Init()
+  E.ApplyTaught()
   NS.On("TRAINER_SHOW", function() C_Timer.After(0.5, function() NS.Safe("trainer prices", Gd.SeeTrainer) end) end)
 end

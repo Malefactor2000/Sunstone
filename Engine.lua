@@ -722,17 +722,36 @@ function E.PaidMoney(qid)
   return rq.m
 end
 
--- Quest XP (what it paid you, else Questie's Forever table, else what the quest window said), at full: E.AdjustedXP makes it yours
+-- Forever pays 2-4 times Classic's XP for the quests of a dungeon, and Questie's table still has Classic's: the dungeon pages' own numbers, which
+-- are the game's (all 24 of them the user's characters had in their logs said the same, 25 December 2026). -> { [quest] = { XP, level } }
+local dungeonXP, dungeonOf
+local function DungeonXP()
+  local src = type(_G.SunstoneDungeons) == "table" and _G.SunstoneDungeons.list or nil
+  if dungeonXP == nil or dungeonOf ~= src then
+    dungeonXP, dungeonOf = {}, src
+    for _, d in ipairs(List(src)) do
+      for _, q in ipairs(List(d.quests)) do
+        local xp = tostring(q[7] or ""):match("([%d,]+) XP")
+        xp = xp and tonumber((xp:gsub(",", "")))
+        if xp and tonumber(q[2]) then dungeonXP[q[1]] = { xp, tonumber(q[2]) } end
+      end
+    end
+  end
+  return dungeonXP
+end
+
+-- Quest XP at full (E.AdjustedXP makes it yours): what it paid you, else what the game said when one of your characters had it, else the dungeon
+-- pages' for a dungeon's, else Questie's Forever table
 function E.QuestXP(qid)
   local t = NS.QuestDB.XPTable()
   local e = t and t[qid]
   local paid, pl = E.Paid(qid, type(e) == "table" and tonumber(e[1]) or nil)
   if paid then return paid, pl end
-  if type(e) ~= "table" then
-    local r = NS.db and type(NS.db.qrec) == "table" and NS.db.qrec[qid] -- what one of your characters was paid
-    if type(r) == "table" and tonumber(r.xp) and tonumber(r.l) then return tonumber(r.xp), tonumber(r.l) end
-    return nil
-  end
+  local r = NS.db and type(NS.db.qrec) == "table" and NS.db.qrec[qid]
+  if type(r) == "table" and tonumber(r.xp) and tonumber(r.l) then return tonumber(r.xp), tonumber(r.l) end
+  local d = DungeonXP()[qid]
+  if d then return d[1], d[2] end
+  if type(e) ~= "table" then return nil end
   return tonumber(e[2]), tonumber(e[1])
 end
 function E.QuestXPTable() return NS.QuestDB.XPTable() end
@@ -824,6 +843,22 @@ local function Index()
   for _, t in ipairs(D.tiers) do
     for _, it in ipairs(t[5]) do bookItems[it[1]] = { tier = t, text = it[3] } end
   end
+end
+-- A recipe one of your characters saw a profession trainer teach is a trainer's, whatever the data says about a pattern for it
+function E.ApplyTaught()
+  local seen, n = NS.db and NS.db.taught, 0
+  if type(seen) ~= "table" or not next(seen) then return 0 end
+  for prof, list in pairs(E.Data().recipes) do
+    for _, r in ipairs(list) do
+      local fee = r.ri and not r.st and seen[prof .. "|" .. (r.n or "") .. "|" .. (r.k or 0)]
+      if type(fee) == "number" then
+        r.ri, r.rn, r.v, r.d, r.dn, r.qs, r.p, r.rep, r.fav = nil, nil, nil, nil, nil, nil, nil, nil, nil
+        r.tr, n = math.max(fee, 1), n + 1
+      end
+    end
+  end
+  if n > 0 then made = nil; E.ForgetSources() end
+  return n
 end
 function E.Made(id) Index(); return made[id] or {} end
 function E.Taught(id) Index(); return taught[id] end
@@ -1045,7 +1080,13 @@ function E.RecipeSources(r)
       out[1] = { mins = t.mins + 1, label = "Taught by " .. t.name, place = t.p,
                  d = t.title .. (t.p and (", " .. PlaceText(t.p)) or "") .. (fee and fee > 0 and (". " .. NS.Money(fee)) or "") }
     else
-      out[1] = { mins = 15, label = "Taught by " .. r.prof .. " trainers", d = r.k and ("From skill " .. r.k) or nil }
+      -- (r.tr: a trainer's in Forever, who exactly isn't in the data: the nearest one, from skill 126 the nearest for experts)
+      local near = r.tr and E.Trainers(r.prof, (r.k or 0) > 125 and 4 or nil, 1)[1]
+      local d = r.k and ("From skill " .. r.k) or nil
+      fee = fee or (r.tr and r.tr > 1 and r.tr)
+      if fee and fee > 0 then d = (d and (d .. ". ") or "") .. "About " .. NS.Money(fee) end
+      if near then d = (d and (d .. "\n") or "") .. "Nearest: " .. near.name .. (near.p and (", " .. PlaceText(near.p)) or "") end
+      out[1] = { mins = near and near.mins + 1 or 15, label = "Taught by " .. r.prof .. " trainers", place = near and near.p, d = d }
     end
     return out
   end
@@ -1669,11 +1710,12 @@ function E.FindCamps(done)
   return E.Job("grind spots", function()
     local L = UnitLevel("player")
     local pace = NS.LevelGuide and NS.LevelGuide.CampSecs() -- (this character's own)
+    local top = L + math.max(-1, math.min(2, NS.LevelGuide and NS.LevelGuide.Reach() or 2))
     local kept = E.BuildCamps(function(id, lo)
-      if lo > L + 2 or lo < L - 8 then return false end
+      if lo > top or lo < L - 8 then return false end
       local a, b2 = E.Huntable(id)
       local mid = a and (a + b2) / 2
-      return mid and mid >= L - 2 and mid <= L + 2
+      return mid and mid >= math.min(L - 2, top - 3) and mid <= top
     end, E.Reach())
     local rows = {}
     for _, c in ipairs(kept) do

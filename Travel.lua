@@ -432,7 +432,7 @@ local function Route(start, target, opts)
   if not dist[goal] then return nil end
   local path, n = {}, goal
   while prev[n] do table.insert(path, 1, { node = n, from = prev[n].from, how = prev[n].how }); n = prev[n].from end
-  return path, dist[goal] - risk[goal], dist[goal]
+  return path, dist[goal] - risk[goal], dist[goal], dist
 end
 
 -- a zone on the way that's well above you: say so (nothing when it isn't)
@@ -614,13 +614,13 @@ function T.Dock(here, p)
   node.wx, node.wy, node.inst = World(p.m, p.x, p.y)
   local dock = false
   if node.wx then
-    local path = Route(here, { kind = "point", node = node, name = "" }, { walk = true })
+    local path, _, all, at = Route(here, { kind = "point", node = node, name = "" }, { walk = true })
     for _, s in ipairs(path or {}) do
       -- (the ride that leaves this land: a tram between two cities doesn't count)
       if s.how:sub(1, 5) == "ride:" and s.from.inst == here.inst and s.node.inst ~= here.inst then
         local a = s.from
         dock = { m = a.m, x = a.x, y = a.y, wx = a.wx, wy = a.wy, inst = a.inst, label = "Take the " .. (a.label or "boat") .. " to " .. s.how:sub(6),
-                 how = T.RideNote(s.how:sub(6)) }
+                 how = T.RideNote(s.how:sub(6)), rest = at[a] and math.max(0, all - at[a]) or nil } -- (rest: seconds from the dock on)
         break
       end
     end
@@ -1310,21 +1310,31 @@ end
 T.Linker = Linker
 
 -- Everything walkable or flyable between zones on one continent: crossings, and your flight masters.
+T.NEW_LINK = 4500 -- yards: how near one of yours a flight master you haven't used has to be to count as a way out
 local function Hubs(inst, yield)
   Build()
   if hubsFor ~= tostring(graph) .. T.version then Reset() end
   if hubs[inst] then return hubs[inst] end
   if not yield then return nil end -- only worked out in the background
   local h = { list = {}, byMap = {}, flights = 0 }
-  local at = {}
+  local at, new = {}, {}
+  -- One you haven't learned yet can be flown FROM all the same: you learn it standing there. (Without it a quest hub like Zoram'gar was a
+  -- dead end, and the route left Ashenvale before finishing it: the user, 25 December 2026.) Never flown to, and only near one you know.
+  local mine = {}
+  for _, n in ipairs(graph.nodes) do if n.kind == "flight" and n.inst == inst and Flights()[FlightKey(n)] ~= nil then mine[#mine + 1] = n end end
+  for _, n in ipairs(graph.nodes) do
+    if n.kind == "flight" and n.inst == inst and Flights()[FlightKey(n)] == nil and T.Danger(n.m) == 0 then
+      for _, o in ipairs(mine) do if (Dist(n, o) or math.huge) < T.NEW_LINK then new[n] = true break end end
+    end
+  end
   for _, n in ipairs(graph.nodes) do
     local known = n.kind == "flight" and Flights()[FlightKey(n)] ~= nil
-    if n.inst == inst and (n.kind == "cross" or n.kind == "arrive" or known) then
+    if n.inst == inst and (n.kind == "cross" or n.kind == "arrive" or known or new[n]) then
       h.list[#h.list + 1] = n
       at[n] = #h.list
       h.byMap[Canon(n.m)] = h.byMap[Canon(n.m)] or {}
       table.insert(h.byMap[Canon(n.m)], #h.list)
-      if known then h.flights = h.flights + 1 end
+      if known or new[n] then h.flights = h.flights + 1 end
     end
   end
   local N = #h.list
@@ -1370,7 +1380,7 @@ local function Hubs(inst, yield)
       for b = 1, N do
         F[a][b], nxt[a][b] = W[a][b], b
         local x, y = h.list[a], h.list[b]
-        if a ~= b and x.kind == "flight" and y.kind == "flight" and Linked(x, y) then
+        if a ~= b and x.kind == "flight" and y.kind == "flight" and not new[y] and Linked(x, y) then
           local v = Dist(x, y) * AIR / FLY + FLY_STOP
           if v < F[a][b] then F[a][b] = v end
         end
@@ -1517,7 +1527,7 @@ function T.FlightOnTheWay(a, b)
     points[#points + 1] = { m = y.m, x = y.x, y = y.y, ride = (h.direct[i][j] and x.kind == "flight") or nil }
     if not first then
       if h.direct[i][j] and x.kind == "flight" then
-        first = { m = x.m, x = x.x, y = x.y, label = "Fly from " .. FlightName(x) .. " to " .. FlightName(y), fly = true,
+        first = { m = x.m, x = x.x, y = x.y, label = (Flights()[FlightKey(x)] and "Fly from " .. FlightName(x) or "Learn the flight path in " .. MapName(x.m) .. ", then fly") .. " to " .. FlightName(y), fly = true,
                   to = Flights()[FlightKey(y)], short = FlightName(y) }
       elseif Canon(x.m) ~= Canon(y.m) then
         first = { m = x.m, x = x.x, y = x.y, label = "Cross into " .. MapName(y.m) }

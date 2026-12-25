@@ -67,6 +67,10 @@ tips = {
 -- The Fate of a Loved One, Zephras Isle (a player's own find, 6 December 2026)
 [6981]="Ask Sputtervalve in Ratchet, about 63.0, 37.2, about the shard first. Falla Sagewind won't take it until you have.",
 [94897]="The heirloom is in the hand of Resaan Nimbuswalker's dead body, about 57.1, 29.4 in the Ruins of Ban'aethal: loot him. The Abandoned Belongings box right beside him doesn't have it. Back to Ealaane Nimbuswalker, about 66.0, 74.3.",
+-- Vindael's three quests, Shen'dralas (the whole chain is in GuideData, Forever's systems)
+[93450]="Hardcore: leave this one, you have to die for it. Pick the unfinished sword up off Vindael's anvil. With it in your bags, let a creature kill you and release your spirit: the sword turns into the Phantasmal Blade. Come back to life and take it to Vindael.",
+[93546]="You don't need Mining: Vindael lends you a pickaxe. A guide found the see-through Spectral Iron Deposits at 55.0, 77.8 (below the ledge east of the temple) and, to the west, 29.4, 82.6; 28.6, 68.1; 31.3, 62.6 and 30.0, 54.0. One can give more than one ore.",
+[96060]="Bears, prowlers and blind screechers count. Fight each until it's nearly dead (a video says 20% health or less), then use the Phantasmal Blade from your bags for the killing blow. You choose one of three weapons: a one-hand sword, a dagger or a two-hand sword.",
 -- the Dawn Waker secret's first quests (the whole chain is in GuideData, Forever's systems)
 [93161]="Use the Night Watchman's Torch (from An Unfortunate End, Duskwood) at the hilt while Altairus is away from it. Wear the Ancient Heirloom ring. Keep the hilt: the Dawn Waker secret needs it to the end. Every step is in the Guide tab, Forever's systems.",
 [97029]="Ealaane needs an Ancient Skyborne Blade (level 8). It can be at 48.9, 72.7; 47.6, 71.9; 50.5, 44.4; 59.9, 82.2 or 66.3, 43.2. Keep Eluvi'ana and the ring: the Dawn Waker secret needs both to the end. Every step is in the Guide tab, Forever's systems.",

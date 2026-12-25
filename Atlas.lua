@@ -4,6 +4,7 @@
 -- it works in combat too); right-click steps out, the button at the bottom or any other map choice goes back to the game's own map.
 -- A place that isn't on the world map (Zephras Isle, up in the sky) gets a sheet of its own: its map, zoomed and dragged the same way,
 -- with the same pins and lines. MapUtils has no map of those, so there it works with MapUtils on too.
+-- Zoomed in past a zone's size, the drawn map gives way to the real land seen from above, caves and mines included (Terrain.lua).
 -- Information only.
 
 local _, NS = ...
@@ -13,8 +14,8 @@ local C = NS.C
 
 local W, H = 1002, 668           -- the world sheet's own units
 local WORLD, CONTS = 947, { [1414] = 1, [1415] = 0 }
-local MAXZ, STEP, SPEED = 75, 1.22, 11
-local ISLE_MAXZ = 9              -- on a sheet of its own the map fits at 1, so this is far closer than the game's map goes
+local MAXZ, STEP, SPEED = 120, 1.22, 11
+local ISLE_MAXZ = 14             -- on a sheet of its own the map fits at 1, so this is far closer than the game's map goes
 local floor, max, min, exp, log, abs, sqrt = math.floor, math.max, math.min, math.exp, math.log, math.abs, math.sqrt
 local function Num(v) return type(v) == "number" and v or nil end
 local function List(v) return type(v) == "table" and v or {} end
@@ -26,7 +27,8 @@ local function Top() return isle and ISLE_MAXZ or MAXZ end
 local function Wide() return isle and 30 or nil end -- (for what shows from how close: a sheet of its own is always close)
 
 local function MapUtils() return NS.IsAddOnLoaded and NS.IsAddOnLoaded("MapUtils") end
-function At.On() return not (NS.db and NS.db.atlas == false) and not MapUtils() end
+local function Yields() return MapUtils() and not (NS.db and NS.db.atlasOver) end -- (left to MapUtils, unless told otherwise)
+function At.On() return not (NS.db and NS.db.atlas == false) and not Yields() end
 
 ---------------------------------------------------------------------------
 -- Where things are on the sheet (0 to 1)
@@ -101,7 +103,7 @@ At.IsleFor = IsleFor
 -- the smooth map can show this map: everywhere with it on, and with MapUtils on where MapUtils has no map (Zephras Isle)
 function At.Allowed(m)
   if NS.db and NS.db.atlas == false then return false end
-  if not MapUtils() then return true end
+  if not Yields() then return true end
   return m ~= nil and IsleFor(m) ~= nil
 end
 function At.Fit(m) -- the view that fills the window with a map -> x, y, zoom
@@ -287,7 +289,7 @@ local function Ground() -- what's shown at this zoom, and how strongly
   local u = lay.under
   if down and (not u or u.m ~= down) then
     if u then u.sheet:Hide() end
-    local s = Sheet(plane, lay.land + 1, plane)
+    local s = Sheet(plane, lay.land + 2, plane)
     u = { m = down, sheet = s, none = not Tiles(s, down) }
     lay.under = u
     dirty = true
@@ -298,6 +300,51 @@ local function Ground() -- what's shown at this zoom, and how strongly
     u.sheet:SetAlpha(a)
   end
   if made > 0 then dirty = true end
+end
+
+---------------------------------------------------------------------------
+-- The real land, seen from above (Terrain.lua): over the drawn map once you're closer than a zone's own size
+---------------------------------------------------------------------------
+local LANDS = { near = "real up close", all = "real", off = "drawn" }
+local NEXT_LAND = { near = "all", all = "off", off = "near" }
+function At.LandMode() local m = NS.db and NS.db.atlasLand return LANDS[m] and m or "near" end
+local real, fits, spot, about = 0, 9, nil, { worlds = {} } -- how strongly it shows; the size of the zone in the middle, where that was looked up
+local function Real()
+  local Te = NS.Terrain
+  if not (Te and lay.real) then return end
+  local mode, a = At.LandMode(), 0
+  if mode == "off" then a = 0
+  elseif isle then a = 1 -- (a map of its own is drawn coarsely: the real land always)
+  elseif mode == "all" then a = Ease(view.z, 4.5, 5.6)
+  else
+    if not spot or (abs(spot[1] - view.x) + abs(spot[2] - view.y)) * view.z > 0.05 then
+      spot = { view.x, view.y }
+      local m = At.Under(view.x, view.y)
+      local _, _, z = nil, nil, nil
+      if m and m ~= WORLD and not CONTS[m] then _, _, z = At.Fit(m) end
+      fits = max(4.5, min(24, z or 9))
+    end
+    a = Ease(view.z / fits, 1.12, 1.6)
+  end
+  if real ~= a then
+    real = real + (a - real) * 0.3
+    if abs(real - a) < 0.01 then real = a else dirty = true end
+  end
+  local any, more = false, false
+  if real > 0 or a > 0 then
+    local hw, hh = vw / (2 * W * S * view.z), vh / (2 * H * S * view.z)
+    local v = about
+    v.sheet, v.W, v.H, v.Point, v.key = lay.real, W, H, At.Point, isle and isle.m or 0
+    v.worlds[1], v.worlds[2] = isle and isle.inst or 1, not isle and 0 or nil
+    v.l, v.r, v.t, v.b = view.x - hw, view.x + hw, view.y - hh, view.y + hh
+    v.bright = isle and 0.45 or 0 -- (Zephras Isle's pictures are far darker than the old world's)
+    any, more = Te.Draw(v)
+    if more then dirty = true end
+  else
+    Te.Clear()
+  end
+  lay.real:SetAlpha(any and real or 0)
+  lay.real:SetShown(any and real > 0)
 end
 
 ---------------------------------------------------------------------------
@@ -377,7 +424,7 @@ local function Lines()
       local u1 = At.Point(px + cell, py, inst)
       if u0 and u1 then
         local thick = abs(u1 - u0) * W * S * view.z
-        local c = { 0.86, 0.78, 0.60, 0.30 * fade }
+        local c = { 0.86, 0.78, 0.60, (0.30 - 0.18 * real) * fade } -- (fainter where the caves' own pictures show)
         for _, s in ipairs(strokes) do
           local a, b = At.Point(s[1], s[2], inst)
           local a2, b2 = At.Point(s[3], s[4], inst)
@@ -652,6 +699,7 @@ local function Tick(_, dt)
     dirty = false
     Clamp()
     Ground()
+    Real()
     Place()
   end
   You()
@@ -728,9 +776,15 @@ local function Make()
   lay.shade:SetPoint("BOTTOMRIGHT", plane, "BOTTOMRIGHT", W, -H)
   lay.shade:SetColorTexture(0.16, 0.10, 0.04, 1)
   lay.base, lay.land = base + 5, base + 6
-  lay.lines = Sheet(plane, base + 8, plane)
-  lay.labels = Sheet(f, base + 9)
-  lay.pins = Sheet(f, base + 10)
+  lay.real = Sheet(plane, base + 7, plane) -- (the game's map of a city below it goes over it: base + 8)
+  local sea = lay.real:CreateTexture(nil, "BACKGROUND", nil, -8)
+  sea:SetPoint("TOPLEFT", plane, "TOPLEFT", -W, H)
+  sea:SetPoint("BOTTOMRIGHT", plane, "BOTTOMRIGHT", W, -H)
+  sea:SetColorTexture(0.01, 0.01, 0.015, 1)
+  lay.real:Hide()
+  lay.lines = Sheet(plane, base + 9, plane)
+  lay.labels = Sheet(f, base + 10)
+  lay.pins = Sheet(f, base + 11)
   local you = CreateFrame("Frame", nil, f)
   you:SetSize(30, 30)
   you:SetFrameLevel(base + 30)
@@ -752,6 +806,15 @@ local function Make()
   Button("My route", 70, -262, function() At.FitRoute() end)
   Button("Me", 36, -337, function() At.FitMe() end)
   Button("The game's map", 108, -378, function() At.Hide() end)
+  if NS.Terrain then
+    f.landb = Button("", 150, -10, function()
+      NS.db.atlasLand = NEXT_LAND[At.LandMode()]
+      dirty = true
+      At.Buttons()
+    end)
+    f.landb:ClearAllPoints()
+    f.landb:SetPoint("BOTTOMRIGHT", -10, 34)
+  end
   f:SetScript("OnMouseWheel", function(_, delta) At.Wheel(delta) end)
   f:SetScript("OnMouseDown", function(_, button)
     if button == "LeftButton" then
@@ -781,6 +844,10 @@ function At.Buttons()
   f.route:SetActive(V and V.LineMode() ~= "off")
   f.been:SetText(Tk and Tk.On() and "Where I've been: on" or "Where I've been: off")
   f.been:SetActive(Tk and Tk.On())
+  if f.landb then
+    f.landb:SetText("Land: " .. LANDS[At.LandMode()])
+    f.landb:SetActive(At.LandMode() ~= "off")
+  end
 end
 function At.Redraw()
   if not (f and f:IsShown()) then return end
@@ -1039,9 +1106,14 @@ function At:Init()
     for _, z in pairs(zones) do z.stale = true end
     dirty = true
   end)
-  NS.Setting("On the world map", "Smooth map", "The wheel zooms and dragging moves one seamless map of the world, in the game's own style. With MapUtils on, only where MapUtils has no map (Zephras Isle).", function() return not (NS.db and NS.db.atlas == false) end,
+  NS.Setting("On the world map", "Smooth map", "The wheel zooms and dragging moves one seamless map of the world, in the game's own style. Zoomed in, it shows the real land from above, caves included (the Land button at the bottom of the map). With MapUtils on, only where MapUtils has no map (Zephras Isle), unless you turn on the next one.", function() return not (NS.db and NS.db.atlas == false) end,
     function(v)
       NS.db.atlas = v and true or false
+      if not v then At.Hide() end
+    end)
+  NS.Setting("On the world map", "Smooth map with MapUtils too", "Sunstone's smooth map everywhere even with the MapUtils addon on. Off: MapUtils keeps the map wherever it has one. Nothing to do if you don't use MapUtils.", function() return NS.db ~= nil and NS.db.atlasOver == true end,
+    function(v)
+      NS.db.atlasOver = v and true or nil
       if not v then At.Hide() end
     end)
   NS.Setting("On the world map", "Open on where you are", "M opens the smooth map with you in the middle, at your zone's size; scroll out from there. Off: the game's own map opens, as before (a turn of the wheel still brings the smooth map).", function() return not (NS.db and (NS.db.atlas == false or NS.db.atlasOnMe == false)) end,

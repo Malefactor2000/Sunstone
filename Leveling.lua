@@ -34,6 +34,12 @@ Lv.K = {
   grind = 0.75,     -- plain killing only when the best place pays less than this share of it
   camp = 1,         -- a kill's time in one spot against the usual one, until your own is known
   over = 3,         -- levels above you a quest with fights in it may be
+  along = 12,       -- quests taken along on a round to deliver later (the log holds 40)
+  dq = 14,          -- quests picked up ahead for a dungeon
+  fair = 0.8,       -- share of the pace outside a dungeon you're about to outgrow has to pay
+  visit = 0,        -- for this many seconds of the plan, a dungeon in the zone the next round is in is done on that visit (tried: LevelGuide.lua)
+  way = 0.5,        -- kills a minute on foot through a zone about your level (see ByTheWay)
+  slog = 0.5,       -- a slog's kills count this share of their XP (see Fact)
   save = 0,         -- 0 = the best XP for the time; above that, a place counts by what it gives over this share of your usual pace
 }
 local K = Lv.K
@@ -179,6 +185,7 @@ end
 -- ...and by the flight masters you've been to on the plan (or know already)
 local function Travel(st, a, b)
   local w = Walked(a, b, st.L)
+  local foot = w
   if w > 240 and #st.fp > 1 then
     for _, f in ipairs(st.fp) do
       if f.inst == a.inst then
@@ -188,16 +195,30 @@ local function Travel(st, a, b)
             if g ~= f and g.inst == f.inst then
               local dx, dy = f.wx - g.wx, f.wy - g.wy
               local t = w1 + sqrt(dx * dx + dy * dy) * 1.1 / 32 + 20
-              if t < w then t = t + Walked(g, b, st.L) if t < w then w = t end end
+              if t < w then local w2 = Walked(g, b, st.L) t = t + w2 if t < w then w, foot = t, w1 + w2 end end
             end
           end
         end
       end
     end
   end
-  return w / Speed(st.L)
+  return w / Speed(st.L), foot / Speed(st.L)
 end
 Lv.Travel = Travel
+-- What gets killed on the way: running through a zone about your level isn't time for nothing, creatures stand in it (the user, 25 December 2026:
+-- "consider the time running across the zone and xp gained from killing mobs on the way as well"). Half a kill a minute: two characters' play has
+-- about one a minute outside stretches in one spot, quests' own among them. Only where a fight beats what the plan makes anyway: else you run past.
+-- -> seconds the fights add, their XP, kills
+local function ByTheWay(st, secs, m)
+  local lv = K.way > 0 and secs > 30 and m and NS.Travel.ZoneLevels()[m]
+  if not lv then return 0, 0, 0 end
+  local M = max(lv[1], min(st.L, lv[2]))
+  if M > st.L + 1 then return 0, 0, 0 end
+  local xp, each = E.KillXP(st.L, M), KillSecs(st, M) * 0.7 -- (0.7: no looking for the next one)
+  if xp / each < Lv.Usual(st.L) * 0.8 then return 0, 0, 0 end
+  local n = min(secs, 1200) / 60 * K.way
+  return n * each, n * xp, n
+end
 
 ---------------------------------------------------------------------------
 -- The quests: where each one starts, what it takes, where it ends (once for your character; a background job)
@@ -233,6 +254,14 @@ local function ClassSet()
   local _, class = UnitClass("player")
   for _, m in ipairs(List(List(List(_G.SunstoneGuide).milestones)[class or ""])) do for _, q in ipairs(m[4]) do out[q] = m end end
   return out
+end
+local made
+local function Made() -- { [item] = true }: what a profession makes
+  if not made then
+    made = {}
+    for _, l in pairs(List(E.Data().recipes)) do for _, r in ipairs(l) do if r.i then made[r.i] = true end end end
+  end
+  return made
 end
 local WORLD = { [946] = true, [947] = true, [1414] = true, [1415] = true }
 local function Fact(qid, classy)
@@ -276,6 +305,7 @@ local function Fact(qid, classy)
       elseif nd.kind == "turnin" then f.F = Cands(nd, 3)
       else
         f.O[#f.O + 1] = { c = Cands(nd, 4), work = nd.work or 0, kills = nd.kills }
+        if nd.foe and (not f.foe or nd.foe > f.foe) then f.foe = nd.foe end
         if nd.kills then f.kills = f.kills + nd.kills else f.work = f.work + (nd.work or 0) end
       end
     end
@@ -301,9 +331,42 @@ local function Fact(qid, classy)
   if WORLD[f.S[1].m] or WORLD[f.F[1].m] then return nil end -- (placed on a whole continent's map only: nowhere to walk to)
   if E.QuestElite(qid) then f.elite = true end
   f.kind = f.kills > 0 and "kill" or #f.O > 0 and "gather" or "errand"
+  -- A slog: a heap of kills for little on top of them, or three and more things to collect, each in a bag slot of its own (the user, 25 December
+  -- 2026, on Ashenvale's: "takes forever and a lot of bag space"). Something only a profession makes has to be bought first.
+  local items = E.Q("Quest", qid, "objectives")
+  items = type(items) == "table" and List(items[3]) or {}
+  local kinds, made = 0, false
+  for _, it in pairs(items) do
+    local id = type(it) == "table" and it[1]
+    if id then
+      kinds = kinds + 1
+      if Made()[id] and #List(E.Q("Item", id, "npcDrops")) + #List(E.Q("Item", id, "objectDrops")) + #List(E.Q("Item", id, "vendors")) == 0 then made = true end
+    end
+  end
+  if f.kills > 30 and xp < 0.3 * f.kills * E.KillXP(lvl, lvl) or kinds >= 3 and f.kills >= 20 then f.slog = true end
+  if made then f.work = f.work + 900 f.O[#f.O + 1] = { c = { f.F[1] }, work = 900 } end
   local s, e = f.S[1], f.F[1]
   if #f.O == 0 and (s.inst ~= e.inst or sqrt((s.wx - e.wx) ^ 2 + (s.wy - e.wy) ^ 2) > 1500) then f.carry = true end
   return f
+end
+
+-- A dungeon's quest, done: only the way to whoever takes it. (Nobody's map places what's inside, so these have no facts of their own.)
+local handed = {}
+function Lv.Hand(id)
+  if handed[id] == nil then
+    handed[id] = false
+    local d = Lv.forDungeon[id]
+    local F = d and Ends(id, "finishedBy")
+    if F and not WORLD[F[1].m] then
+      local base, lvl = E.QuestXP(id)
+      if not base then base, lvl = d[2], d[3] end
+      local cs = {}
+      for i = 1, min(3, #F) do cs[i] = { wx = F[i].wx, wy = F[i].wy, inst = F[i].inst, m = F[i].m, x = F[i].x, y = F[i].y } end
+      if (lvl or 0) <= 0 then lvl = max(1, E.QuestReq(id)) end
+      handed[id] = { id = id, lvl = lvl, req = 0, xp = base or 0, money = X.QuestMoney(id) or 0, S = cs, F = cs, O = {}, kills = 0, work = 0, kind = "errand", preG = {}, preS = {}, ex = {}, hand = true }
+    end
+  end
+  return handed[id] or nil
 end
 
 function Lv.Facts()
@@ -322,7 +385,7 @@ function Lv.Facts()
   for _, f in ipairs(ord) do
     for _, l in ipairs({ f.preG, f.preS }) do for _, p in pairs(l) do if type(p) == "number" then follow[p] = follow[p] or {} table.insert(follow[p], f) end end end
   end
-  Lv.dq, Lv.forDungeon, one = {}, {}, {}
+  Lv.dq, Lv.forDungeon, one, handed = {}, {}, {}, {}
   for _, d in ipairs(List(List(_G.SunstoneDungeons).list)) do
     if not d.raid and (d.side == "Contested" or d.side == nil or d.side:sub(1, 1) == E.Side()) then
       for _, q in ipairs(List(d.quests)) do
@@ -330,11 +393,13 @@ function Lv.Facts()
         if (q[5] == nil or q[5] == "" or q[5] == E.Side()) and E.QuestOK(q[1]) then
           local base, ql = E.QuestXP(q[1])
           if not base then local x = tostring(q[7] or ""):match("([%d,]+) XP") base, ql = x and tonumber((x:gsub(",", ""))), q[2] end
-          local at = E.QuestStart(q[1])
+          local at, _, thing = E.QuestStart(q[1])
           if base then
             local e = { id = q[1], lvl = ql or q[2], req = q[3], xp = base, d = d, at = at and at.wx and at or nil, pre = {}, dungeon = true, preG = List(E.QuestField(q[1], "preQuestGroup", 7)), preS = List(E.QuestField(q[1], "preQuestSingle", 6)) }
             Lv.dq[#Lv.dq + 1] = e
-            Lv.forDungeon[e.id] = true
+            Lv.forDungeon[e.id] = { d.n, base, ql or q[2] }
+            -- given in there: by somebody inside, or by something one of its bosses drops
+            if not e.at then e.inside = thing and 0.6 or tostring(q[6] or ""):find("inside", 1, true) and 0.9 or nil end
             Lv.dq[d.n] = Lv.dq[d.n] or {}
             table.insert(Lv.dq[d.n], e)
             for _, l in ipairs({ e.preG, e.preS }) do for _, p in pairs(l) do if type(p) == "number" and not (fs[e.id]) then follow[p] = follow[p] or {} table.insert(follow[p], e) end end end
@@ -379,7 +444,7 @@ function Lv.Forget() facts, order, hubs, follow, fromMemo, fromCount = nil, nil,
 -- Planning over: what it needed is dropped (some 30 MB), and built again for the next plan. One quest's facts are looked up when asked for.
 function Lv.Rest()
   fromMemo, fromCount = {}, 0
-  facts, order, hubs, follow, Lv.dq = nil, nil, nil, nil, nil
+  facts, order, hubs, follow, Lv.dq, made = nil, nil, nil, nil, nil, nil
   E.ForgetPoints() E.ForgetSources() R.ForgetPlaces()
 end
 function Lv.Info(id)
@@ -441,10 +506,23 @@ local function TrainNear(st, stops)
     end
   end
 end
+-- Not too strong for you? By the quest's level and its creatures' own; `reach`: how many levels above you this character can take on (nil: the
+-- usual). A class quest is only held to its level: it's made for you.
+function Lv.Fits(f, L, reach)
+  local over = f.lvl - L
+  if f.kind == "kill" then
+    if over > K.over then return false end
+    return f.cls ~= nil or (f.foe or f.lvl) - L <= min(K.over, reach or K.over) + 0.5
+  elseif f.kind == "gather" then return over <= (reach and not f.cls and max(1, min(4, reach + 2)) or 4) end
+  return over <= 9
+end
+local function ReachAt(st) -- (two levels on, one more: new spells and gear)
+  return st.reach and st.reach + floor(max(0, st.L - (st.reachL or st.L)) / 2) or nil
+end
 local function Open(st, f)
   if st.done[f.id] or st.carry[f.id] or st.inlog[f.id] or st.shun[f.id] or f.req > st.L or (f.elite and not f.cls) then return false end
   local over = f.lvl - st.L
-  if over > (f.kind == "kill" and K.over or f.kind == "gather" and 4 or 9) then return false end
+  if not Lv.Fits(f, st.L, ReachAt(st)) then return false end
   if over < -7 and not f.cls then return false end
   for _, p in pairs(f.preG) do if not st.done[p] then return false end end
   local any = next(f.preS) == nil
@@ -458,7 +536,7 @@ local function Value(st, f)
   local L = st.L
   local xp = E.AdjustedXP(f.lvl, f.xp, L)
   local v = xp
-  if f.kills > 0 then v = v + f.kills * E.KillXP(L, f.lvl) end
+  if f.kills > 0 then v = v + f.kills * E.KillXP(L, f.lvl) * (f.slog and K.slog or 1) end
   if f.money > 0 and K.gold > 0 then
     local rate = K.gold * XPNEXT[min(59, L)] / XPNEXT[10] / max(1, (L / 10) ^ 2.6)
     v = v + f.money * rate * (st.owe > st.money and 1 or 0.3)
@@ -585,8 +663,8 @@ local function CarryIn(st, h, out) -- things you've been carrying for someone ar
     end
   end
   for id, q in pairs(st.inlog) do -- what's in your log already: whatever of it is around here
-    local f = facts[id]
-    if f and not (f.elite and not f.cls) and f.lvl <= st.L + (q.done and 60 or K.over + 1) then
+    local f = facts[id] or q.done and Lv.Hand(id) or nil
+    if f and not (f.elite and not f.cls) and (q.done or f.lvl <= st.L + K.over + 1 and (not st.reach or Lv.Fits(f, st.L, ReachAt(st)))) then
       local close = false
       for _, l in ipairs({ f.F, not q.done and f.O[1] and f.O[1].c or f.F, f.S }) do
         local p = l[1]
@@ -605,7 +683,7 @@ local function Usual(L) return (E.KillXP(L, L) / Pace(L)) * 1.25 end
 Lv.Usual = Usual
 
 -- One round from a place: quests join while they pay well enough for the time they add
-local function Round(st, h, cands, travel)
+local function Round(st, h, cands, travel, foot) -- foot: seconds of the way there on foot
   local fast = Speed(st.L)
   local close = travel < 45
   local seq = { close and st.pos or h.p }
@@ -632,7 +710,13 @@ local function Round(st, h, cands, travel)
     t, v = t + be, v + bc.v * (bc.f.split and not bc.carried and not bc.f.cls and 0.5 or 1)
   end
   if n == 0 then return nil end
-  return { h = h, seq = seq, t = t, v = v, travel = travel, picks = picks, rate = v / t, score = K.save > 0 and v - K.save * Usual(st.L) * t or v / t }
+  local way = foot and not close and ({ ByTheWay(st, foot, h.p.m) }) or { 0, 0, 0 }
+  for i = 2, #seq do
+    local s, x = ByTheWay(st, Leg(seq[i - 1], seq[i], fast), seq[i].m)
+    t, v = t + s, v + x
+  end
+  t, v = t + way[1], v + way[2]
+  return { h = h, seq = seq, t = t, v = v, travel = travel, foot = close and 0 or foot or 0, picks = picks, rate = v / t, score = K.save > 0 and v - K.save * Usual(st.L) * t or v / t }
 end
 
 -- things to take along for later: given on this round's path, taken somewhere far off
@@ -644,7 +728,7 @@ local function TakeAlong(st, round)
   local out = {}
   for _, o in ipairs(round.h.near) do
     for _, f in ipairs(o.q) do
-      if f.carry and not f.split and n < 6 and Open(st, f) and f.lvl <= st.L + 9 then
+      if f.carry and not f.split and n < K.along and Open(st, f) and f.lvl <= st.L + 9 then
         local bd
         for _, s in ipairs(round.seq) do
           local d = Leg(s, f.S[1], 1)
@@ -668,7 +752,7 @@ local function DungeonQuests(st, round) -- a dungeon's quests, from givers the r
   local out, n = {}, 0
   for id in pairs(st.dq) do if not st.done[id] then n = n + 1 end end
   for _, e in ipairs(Lv.dq) do
-    if n >= 7 then break end
+    if n >= K.dq then break end
     if e.at and not st.dq[e.id] and not st.done[e.id] and not st.inlog[e.id] and not st.ran[e.d.n] and e.req <= st.L and st.L >= e.d.lo - 1 and st.L < e.d.hi - 1 and Opened(st, e) then
       for _, s in ipairs(round.seq) do
         if Leg(s, e.at, 1) < 45 then n = n + 1 st.dq[e.id] = true out[#out + 1] = e.id break end
@@ -694,10 +778,17 @@ local function Play(st, r) -- the round is done: time, XP, levels, money
   local L0, t0, x0 = st.L, st.t, st.total
   local fast = Speed(st.L)
   st.t = st.t + r.travel + 60
+  local function Way(secs, m)
+    local s, x, k = ByTheWay(st, secs, m)
+    if x > 0 then st.t, st.money = st.t + s, st.money + k * Coin(st.L) Gain(st, x) end
+  end
+  Way(r.foot or 0, r.h.p.m)
   local prev = r.seq[1]
   for i = 2, #r.seq do
     local s = r.seq[i]
-    st.t = st.t + Leg(prev, s, fast)
+    local leg = Leg(prev, s, fast)
+    st.t = st.t + leg
+    Way(leg, s.m)
     prev = s
     if s.o then
       if s.o.kills then
@@ -753,16 +844,20 @@ local function DungeonDoor(d)
   if d.door == nil then d.door = d.m and E.Point(d.m, d.x / 100, d.y / 100) or false end
   return d.door or nil
 end
--- What a run gives: its creatures, and the quests worth fetching for it -> XP, their IDs, seconds spent on the quests
+-- What a run gives: its creatures, and the quests worth fetching for it -> XP, their IDs, seconds spent on the quests, the XP of its creatures
+-- alone, the quests you get inside
 local function DungeonXP(st, d, door)
   -- (creatures: a run counts about like this many kills of your own, shared five ways: twenty runs of the user's)
   local xp = 75 * E.KillXP(st.L, min(st.L + 1, d.hi))
-  local ids, secs, spots = {}, 0, {}
+  local ids, secs, spots, plain, inside = {}, 0, {}, xp, {}
   for _, e in ipairs(List(Lv.dq[d.n])) do
     local id = e.id
     if e.req <= st.L and e.lvl <= st.L + 5 and not st.done[id] then
       local worth = E.AdjustedXP(e.lvl, e.xp, st.L)
-      if st.inlog[id] or st.dq[id] then xp = xp + worth ids[#ids + 1] = id
+      if st.inlog[id] or st.dq[id] then
+        if not (type(st.inlog[id]) == "table" and st.inlog[id].done) then xp = xp + worth ids[#ids + 1] = id end -- (done already: the run adds nothing to it)
+      elseif e.inside then
+        if Opened(st, e) then xp = xp + worth * e.inside inside[#inside + 1] = id end
       elseif e.at and Opened(st, e) then
         local at, spot = e.at, nil
         for _, s in ipairs(spots) do
@@ -774,16 +869,22 @@ local function DungeonXP(st, d, door)
     end
   end
   for _, s in ipairs(spots) do
-    local way = min(Travel(st, st.pos, s.at), Travel(st, door, s.at))
+    local way = min((Travel(st, st.pos, s.at)), (Travel(st, door, s.at)))
     local cost = way * 1.4 + 90 * #s.ids
     if way <= 20 * 60 and s.xp / cost > Usual(st.L) then
       xp, secs = xp + s.xp, secs + cost
       for _, id in ipairs(s.ids) do ids[#ids + 1] = id end
     end
   end
-  return xp, ids, secs
+  return xp, ids, secs, plain, inside
 end
-local function DueDungeon(st, than)
+function Lv.In(f) -- the zones a quest takes you to: { [map] = true }
+  local out, Canon = {}, NS.Travel.Canon
+  for _, l in ipairs({ f.S, f.F }) do if l[1] then out[Canon(l[1].m)] = true end end
+  for _, o in ipairs(f.O) do if o.c and o.c[1] and o.c[1].m then out[Canon(o.c[1].m)] = true end end
+  return out
+end
+local function DueDungeon(st, than, going) -- going: { [zone] = quests of the next round given there }, when a dungeon there is to be done on that visit
   if not Lv.WithDungeons() then return nil end
   local best, bv
   for _, d in ipairs(List(List(_G.SunstoneDungeons).list)) do
@@ -792,13 +893,18 @@ local function DueDungeon(st, than)
       if st.L >= max(sweet, d.min or 1) and st.L <= d.hi - 1 then
         local door = DungeonDoor(d)
         if door and door.wx then
-          local trip = Travel(st, st.pos, door)
+          local trip, foot = Travel(st, st.pos, door)
           local late = st.L - sweet
           if trip <= (K.dungeon + late * 5) * 60 then
-            local xp, ids, fetch = DungeonXP(st, d, door)
+            local xp, ids, fetch, plain, inside = DungeonXP(st, d, door)
             local secs = trip + ((Lv.RUNTIME[d.n] or 70) + GATHER) * 60 + fetch
+            local ws, wx = ByTheWay(st, foot, door.m)
+            secs, xp, plain = secs + ws, xp + wx, plain + wx
             local r = xp / secs
-            if (not than or r >= than or late >= 2) and (not bv or r > bv) then best, bv = { d = d, trip = trip, xp = xp, ids = ids, secs = secs, door = door }, r end
+            -- (one you're about to outgrow goes in all the same, when it has quests for you and pays a fair share of what's outside)
+            local there = going and #ids + #inside > 0 and (going[NS.Travel.Canon(door.m)] or 0) >= 2 and r >= K.fair * Lv.Usual(st.L)
+            if there then r = r + 1000 end
+            if (there or not than or r >= than or late >= 2 and #ids + #inside > 0 and r >= than * K.fair) and (not bv or r > bv) then best, bv = { d = d, trip = trip, xp = xp, plain = plain, inside = inside, ids = ids, secs = secs, door = door }, r end
           end
         end
       end
@@ -810,11 +916,21 @@ local function RunDungeon(st, b)
   local L0, t0, x0 = st.L, st.t, st.total
   st.ran[b.d.n] = true
   st.t = st.t + b.secs
-  for _, id in ipairs(b.ids) do st.done[id], st.inlog[id] = true, nil end
+  -- (its quests are done, not handed in: that's a stop of a round afterwards)
+  local now = b.plain
+  for k, l in ipairs({ b.ids, b.inside }) do
+    for _, id in ipairs(l) do
+      if Lv.Hand(id) then st.inlog[id] = { done = true, left = 0 }
+      else
+        for _, e in ipairs(Lv.dq[b.d.n]) do if e.id == id then now = now + E.AdjustedXP(e.lvl, e.xp, st.L) * (k == 2 and e.inside or 1) end end
+        st.done[id], st.inlog[id] = true, nil
+      end
+    end
+  end
   st.money = st.money + 60 * Coin(st.L)
-  Gain(st, b.xp)
+  Gain(st, now)
   st.pos = b.door
-  if st.log then st.log[#st.log + 1] = { kind = "dungeon", d = b.d, from = L0, to = st.L, t = b.secs, xp = st.total - x0, travel = b.trip, ids = b.ids, money = st.money, at = t0 } end
+  if st.log then st.log[#st.log + 1] = { kind = "dungeon", d = b.d, from = L0, to = st.L, t = b.secs, xp = st.total - x0, travel = b.trip, ids = b.ids, inside = b.inside, money = st.money, at = t0 } end
 end
 
 ---------------------------------------------------------------------------
@@ -862,7 +978,7 @@ local function Choices(st, most, policy, only) -- only: one zone's places
   local out, look = {}, most * 4
   for i = 1, min(#list, look) do
     local c = list[i]
-    c.travel = Travel(st, st.pos, c.h.p)
+    c.travel, c.foot = Travel(st, st.pos, c.h.p)
     c.g = c.v / (c.travel + c.w + 120)
   end
   for i = #list, look + 1, -1 do list[i] = nil end
@@ -883,7 +999,7 @@ local function Choices(st, most, policy, only) -- only: one zone's places
       table.sort(c.cands, function(a, b) return a.v / (60 + a.f.work + a.f.kills * 50) > b.v / (60 + b.f.work + b.f.kills * 50) end)
       for k = #c.cands, 41, -1 do c.cands[k] = nil end
     end
-    local r = c.travel < 1e5 and Round(st, c.h, c.cands, c.travel)
+    local r = c.travel < 1e5 and Round(st, c.h, c.cands, c.travel, c.foot)
     if r then out[#out + 1] = r end
     end
   end
@@ -899,7 +1015,9 @@ Lv.Choices = Choices
 local function Step(st, opts)
   local list = Choices(st, opts.hubs or K.hubs, opts.policy)
   local best = list[1]
-  if st.costs and st.owe > 0 and st.L - st.trained >= (st.L < 20 and 4 or 6) and st.money >= st.owe * 0.5 then -- behind on spells: a trip to your trainer
+  -- (what's ready to hand in a few minutes away goes first: straight out of a dungeon it sent you to your trainer past the ones waiting outside)
+  local quick = best and best.t <= 10 * 60 and best.rate >= 2 * Usual(st.L)
+  if st.costs and not quick and st.owe > 0 and st.L - st.trained >= (st.L < 20 and 4 or 6) and st.money >= st.owe * 0.5 then -- behind on spells: a trip to your trainer
     local bt, at
     for _, t in ipairs(Trainers()) do
       local s = Travel(st, st.pos, t)
@@ -914,7 +1032,12 @@ local function Step(st, opts)
       return true
     end
   end
-  local d = (opts.dungeons ~= false) and DueDungeon(st, best and best.rate) or nil
+  local going
+  if st.t < K.visit and best then
+    going = {}
+    for _, p in ipairs(best.picks) do for m in pairs(Lv.In(p.f)) do going[m] = (going[m] or 0) + 1 end end
+  end
+  local d = (opts.dungeons ~= false) and DueDungeon(st, best and best.rate, going) or nil
   if d then RunDungeon(st, d) return true end
   if #list > 1 and (opts.deep or K.deep) > 1 and (opts.ahead or K.ahead) > 0 then
     -- play the best few on for a while: a place that opens a string of good quests beats one that's empty after
@@ -969,7 +1092,7 @@ function Lv.Fresh(start, opts)
   opts = opts or {}
   Lv.Facts()
   return { L = start.L, xp = start.xp or 0, t = 0, total = 0, pos = start.pos, done = Copy(start.done or {}), fp = Copy(start.fp or {}), carry = {}, ran = Copy(start.ran or {}),
-               inlog = Copy(start.inlog or {}), dq = {}, shun = Copy(start.shun or {}), pace = start.pace or 1, camp = start.camp, noGrind = start.noGrind, money = start.money or 0, costs = start.costs or Lv.Costs(start.L, start.known), owe = start.owe or 0,
+               inlog = Copy(start.inlog or {}), dq = {}, shun = Copy(start.shun or {}), pace = start.pace or 1, camp = start.camp, noGrind = start.noGrind, reach = start.reach, reachL = start.reachL, money = start.money or 0, costs = start.costs or Lv.Costs(start.L, start.known), owe = start.owe or 0,
                trained = start.trained or start.L, log = {}, at = { [start.L] = 0 }, snap = opts.snap ~= false and {} or nil }
 end
 function Lv.Simulate(start, opts)
