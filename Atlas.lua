@@ -447,11 +447,8 @@ end
 -- Pins (always the same size on the screen)
 ---------------------------------------------------------------------------
 local pins, pinN = {}, 0
-local function Pin()
-  pinN = pinN + 1
-  local p = pins[pinN]
-  if p then return p end
-  p = CreateFrame("Button", nil, lay.pins)
+local function NewPin()
+  local p = CreateFrame("Button", nil, lay.pins)
   p.rim = p:CreateTexture(nil, "BACKGROUND")
   p.rim:SetAllPoints()
   p.rim:SetTexture(NS.MEDIA .. "dot.png")
@@ -472,7 +469,7 @@ local function Pin()
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
     GameTooltip:AddLine(d.t or "?", C.accent[1], C.accent[2], C.accent[3])
     for _, l in ipairs(List(d.lines)) do
-      local text = type(l) == "function" and l() or l
+      local text = type(l) == "function" and l(d.src or d) or l
       if type(text) == "string" then GameTooltip:AddLine(text, C.text[1], C.text[2], C.text[3], true) end
     end
     local right = d.src and NS.MapPins and NS.MapPins.RightText(d.src) or (d.right and (" Right-click: " .. (d.rightText or "more") .. ".") or "")
@@ -496,13 +493,17 @@ local function Pin()
   -- the wheel and dragging go through pins to the map
   p:EnableMouseWheel(true)
   p:SetScript("OnMouseWheel", function(_, delta) At.Wheel(delta) end)
-  pins[pinN] = p
   return p
 end
+local function Pin()
+  pinN = pinN + 1
+  pins[pinN] = pins[pinN] or NewPin()
+  return pins[pinN]
+end
 local GOLD, GREEN, ORANGE, YELLOW, BLUE, STAR = { 1, 0.85, 0.40 }, { 0.50, 0.80, 0.38 }, { 0.92, 0.52, 0.26 }, { 0.98, 0.84, 0.20 }, { 0.45, 0.80, 1 }, { 0.95, 0.75, 0.3 }
-local function Put(d, u, v, size, colour, glyph, num, least)
+local function Put(d, u, v, size, colour, glyph, num, least, p)
   if not u then return end
-  local p = Pin()
+  p = p or Pin()
   p.d, p.u, p.v, p.least = d, u, v, least or 0
   p:SetSize(size, size)
   p.rim:SetVertexColor(colour[1], colour[2], colour[3], 1)
@@ -522,6 +523,37 @@ local function Put(d, u, v, size, colour, glyph, num, least)
   end
   p.num:SetText(num or "")
   p.num:SetTextColor(colour[1], colour[2], colour[3])
+end
+-- The rare creatures' marks (Rares.lua): hundreds, so only the ones in view have a pin. Each keeps its place on this sheet.
+local rarePins, RARE_LEAST = {}, 4
+local function RarePins(Set)
+  local n = 0
+  local R = NS.Rares
+  local z = Wide() or view.z
+  if R and R.Marks then
+    local kx, ky = W * S * view.z, H * S * view.z
+    local sheet = isle and isle.m or 0
+    for _, d in ipairs(R.Marks()) do
+      if d.up and z >= 1.5 or z >= RARE_LEAST then
+        if d.sheet ~= sheet then
+          d.u, d.v = At.Spot(d.m, d.x / 100, d.y / 100)
+          if d.u or Answers(d.m) then d.sheet = sheet end
+        end
+        if d.u and abs((d.u - view.x) * kx) < vw / 2 + 12 and abs((d.v - view.y) * ky) < vh / 2 + 12 then
+          n = n + 1
+          local p = rarePins[n] or NewPin()
+          rarePins[n] = p
+          if p.of ~= d or p.up ~= d.up then
+            p.of, p.up = d, d.up
+            Put({ t = d.t, lines = d.lines, m = d.m, x = d.x / 100, y = d.y / 100, src = d }, d.u, d.v, d.size + 1, d.color, NS.MEDIA .. "pin_rare.png", nil, 0, p)
+            if p.SetFrameLevel and lay.pins.GetFrameLevel then p:SetFrameLevel(lay.pins:GetFrameLevel() + (d.up and 3 or 1)) end
+          end
+          Set(p, d.u, d.v, true, 12)
+        end
+      end
+    end
+  end
+  for k = n + 1, #rarePins do rarePins[k]:Hide() end
 end
 local questItems, questAt
 local function Pins()
@@ -598,6 +630,7 @@ local function Place()
     end
   end
   for k = 1, pinN do local p = pins[k]; Set(p, p.u, p.v, (Wide() or view.z) >= p.least, 12) end
+  RarePins(Set)
   local a = isle and 0 or min(Ease(view.z, 1.5, 2.3), 1 - Ease(view.z, 9, 14)) -- (the world's zone names)
   for k, m in ipairs(order) do
     local l, z = labels[k], zones[m]

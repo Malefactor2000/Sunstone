@@ -12,7 +12,7 @@
 --     before use.
 
 local ADDON, NS = ...
-NS.version = "2.9.4"
+NS.version = "2.9.5"
 
 function NS.CharKey() return (UnitName("player") or "?") .. "-" .. (GetRealmName() or "?") end
 
@@ -426,7 +426,7 @@ function NS.Setting(group, name, about, get, set) NS.settings[#NS.settings + 1] 
 NS.commands = {}
 function NS.Command(name, help, fn) NS.commands[name] = { help = help, fn = fn } end
 
-local ORDER = { "talents", "quest", "xp", "pet", "stats", "size", "route", "skip", "list", "goal", "upgrades", "flips", "way", "arrow", "trail", "been", "pins", "tracker", "map", "minimap", "record", "sync", "markers", "go", "clear", "errors", "freezes" }
+local ORDER = { "talents", "quest", "xp", "pet", "stats", "size", "route", "skip", "list", "goal", "upgrades", "flips", "way", "arrow", "trail", "been", "pins", "rares", "tracker", "map", "minimap", "record", "sync", "markers", "go", "clear", "errors", "freezes" }
 local function Help()
   NS.Print("commands (/sun or /sunstone):")
   for _, name in ipairs(ORDER) do

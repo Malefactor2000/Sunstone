@@ -18,6 +18,7 @@ Mp.LAYERS = {
   { "doors", "Dungeon and raid doors", "With their levels.", true },
   { "books", "Library Books", "The ones you haven't picked up or handed in (gold; red in the other side's lands).", true },
   { "spirits", "Spirit healers", "The graveyards where a ghost can come back to life.", true },
+  { "rares", "Rare creatures", "Silver where one is known to spawn; the mark turns purple when it's up and your game can see it.", true },
   { "levels", "Zone levels", "On the continent map.", true },
 }
 
@@ -35,11 +36,8 @@ end
 local GOLD, RED, BLUE, GRAY, GREEN = { 0.98, 0.78, 0.25 }, { 0.90, 0.40, 0.30 }, { 0.55, 0.75, 0.95 }, { 0.6, 0.55, 0.5 }, { 0.60, 0.78, 0.45 }
 
 local used = 0
-local function Pin()
-  used = used + 1
-  local p = pool[used]
-  if p then return p end
-  p = CreateFrame("Button", nil, UIParent)
+function Mp.NewPin()
+  local p = CreateFrame("Button", nil, UIParent)
   p:SetSize(16, 16)
   p.rim = p:CreateTexture(nil, "BACKGROUND")
   p.rim:SetAllPoints()
@@ -58,7 +56,10 @@ local function Pin()
     if not d then return end
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
     GameTooltip:AddLine(d.t, C.accent[1], C.accent[2], C.accent[3])
-    for _, l in ipairs(d.lines or {}) do GameTooltip:AddLine(l, C.text[1], C.text[2], C.text[3], true) end
+    for _, l in ipairs(d.lines or {}) do
+      local text = type(l) == "function" and l(d) or l
+      if type(text) == "string" then GameTooltip:AddLine(text, C.text[1], C.text[2], C.text[3], true) end
+    end
     GameTooltip:AddLine("Click: point the arrow here." .. Mp.RightText(d), C.dim[1], C.dim[2], C.dim[3], true)
     GameTooltip:Show()
   end)
@@ -73,8 +74,12 @@ local function Pin()
     NS.Arrow.Go(d.m, d.x / 100, d.y / 100, d.t)
     NS.Print("arrow set to " .. d.t .. ".")
   end)
-  pool[used] = p
   return p
+end
+local function Pin()
+  used = used + 1
+  pool[used] = pool[used] or Mp.NewPin()
+  return pool[used]
 end
 
 ---------------------------------------------------------------------------
@@ -108,9 +113,7 @@ end
 -- d: { m, x, y (0-100), t, lines, glyph (media pin_<glyph>.png) or tex (a texture) or icon (a game icon, with coords), color, size,
 --      right, rightText, hide (its key for hiding it), least (the smooth map's zoom before it shows) }
 Mp.items = {}
-local function Put(pins, d, flag)
-  Mp.items[#Mp.items + 1] = d -- (the smooth map shows the same)
-  local p = Pin()
+function Mp.Dress(p, d) -- a pin's look
   p.data = d
   p:SetSize(d.size or 16, d.size or 16)
   local c = d.color or GOLD
@@ -126,6 +129,11 @@ local function Put(pins, d, flag)
   end
   p.rim:SetVertexColor(c[1] * 0.75, c[2] * 0.75, c[3] * 0.75, 1)
   p:Show()
+end
+local function Put(pins, d, flag)
+  Mp.items[#Mp.items + 1] = d -- (the smooth map shows the same)
+  local p = Pin()
+  Mp.Dress(p, d)
   pins:AddWorldMapIconMap(REF, p, d.m, d.x / 100, d.y / 100, flag)
 end
 Mp.Put = Put
@@ -489,6 +497,7 @@ function Mp.Draw()
                 lines = { lk.note, "From Sunstone's window. It goes away by itself." }, right = function() Mp.look = nil; Mp.Draw() end,
                 rightText = "take it away" }, HBD_PINS_WORLDMAP_SHOW_CONTINENT or 2)
   end
+  if NS.Rares then NS.Safe("rares", NS.Rares.Draw) end -- (switched on or off, or one hidden)
 end
 
 function Mp:Init()
@@ -503,7 +512,7 @@ end
 for _, l in ipairs(Mp.LAYERS) do
   NS.Setting("On the world map", l[2], l[3], function() return Mp.On(l[1]) end, function(v) Mp.Set(l[1], v) end)
 end
-NS.Command("pins", "[flights|boats|doors|books|spirits|levels] - one on or off; no word: the Map markers page (every kind of pin, your stars, hidden ones)", function(rest)
+NS.Command("pins", "[flights|boats|doors|books|spirits|rares|levels] - one on or off; no word: the Map markers page (every kind of pin, your stars, hidden ones)", function(rest)
   rest = (rest or ""):lower()
   for _, l in ipairs(Mp.LAYERS) do
     if l[1] == rest then
@@ -536,7 +545,11 @@ end
 function Mp.Page()
   local rows = {}
   rows[#rows + 1] = { h = "Places" }
-  for _, l in ipairs(Mp.LAYERS) do rows[#rows + 1] = Toggle(l[1], l[2], l[3]) end
+  for _, l in ipairs(Mp.LAYERS) do
+    local r = Toggle(l[1], l[2], l[3])
+    if l[1] == "rares" and NS.Rares then r.page = function() return NS.Rares.Page() end end -- (which ones, zone by zone)
+    rows[#rows + 1] = r
+  end
   -- trainers: your professions and class first
   local mine = {}
   for _, p in ipairs(NS.Professions and NS.Professions.LIST or {}) do

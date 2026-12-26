@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.9.5
+
+- **Rare creatures on the map.** Every spot a rare is known to spawn at has a small silver mark, in every zone, Forever's own included. When one is up where your game can see it (its name bar, your target, or under your mouse), its mark turns purple on the map and the minimap, and one line in chat says so. It goes back to silver when the rare is dead, not there any more, or five minutes out of your sight. No add-on can see what's up across a whole zone, so silver doesn't mean it isn't there. Keep enemy name bars on so it can notice the ones you walk past. A rare you meet somewhere nobody lists is remembered for all your characters. /sun rares lists your zone's; Map markers in the settings switches them off.
+- The note at quest givers no longer says to take everything your log has room for. "Take for later" is now only for quests that are on your plan, are for a dungeon on it, or are done where it takes you in the next eight levels, and it says where and around what level. The rest are under "Leave for now", with the reason: out of your way and in which zone, slow for what they pay, too hard for you now.
+- Fixed: the note at quest givers was missing while the leveling guide worked out its next step, often just when you'd handed in and were standing among them. When a step is done the guide now goes straight on to the next one and works out the rest in the background. When it does have to plan from nothing, the first step comes about a third sooner, and the note says what it isn't sure of yet and fills in by itself.
+- Fixed: on a step that was only a hand-in or two, every other quest counted as "slower than your step". They're now weighed against the next hour of your plan.
+- When Sunstone can't tell where a quest takes you, the note says so and leaves it up to you.
+
 ## 2.9.4
 
 - Your quest log holds 40, and Sunstone now counts on that. Quests that are slow for what they pay wait in your log, off the route, instead of being marked for dropping. It only suggests dropping any when 6 or fewer slots are left, or when a quest has failed. Quests you dropped on its advice before are offered again.

@@ -11,26 +11,37 @@ NS.Giver = Gv
 local floor, max, min = math.floor, math.max, math.min
 
 local note, open -- the frame; what it's showing for: "gossip", "quest" or "flight"
+local shown -- the quests it's about
 
 function Gv.On() return not (NS.db and NS.db.giverNote == false) end
 
--- true / false and a few words why, true = no hurry: take it while you're here, it waits in your log; nil when Sunstone has nothing to say about it
+-- true / false and a few words why, true = no hurry: take it while you're here, it waits in your log; nil and why when Sunstone can't say (yet);
+-- nil alone when it has nothing to say about it
 function Gv.Advice(id)
-  local Lg = NS.LevelGuide
-  if Lg and Lg.Waiting() then return nil end -- (between two steps)
   local yes, why, later = Gv.Judge(id)
   -- the route and this note never disagree: what the route sends you here for (an event's, your goal's) is one to take
-  if (yes == false or later and why ~= "for a later step") and NS.Route.Picking(id) then return true, "on your route" end
+  if (not yes and (why or yes == false) or later and why ~= "for a later step") and NS.Route.Picking(id) then return true, "on your route" end
   return yes, why, later
 end
 function Gv.Judge(id)
   local Lg, X = NS.LevelGuide, NS.XPRun
-  if Lg and Lg.Following() then return Lg.Advice(id) end
+  if Lg and (Lg.Following() or Lg.Waiting()) then return Lg.Advice(id) end
   if X and X.On() then
     if X.Never(id) then return false, "you switched it off" end
     if X.Picked(id) then return true end
-    if X.CanWait(id) then return true, nil, true end
-    return false, "not on your round"
+    if not X.CanWait(id) then return false, "not on your round" end
+    -- room for it in your log: worth taking along when it's done around where your round goes
+    local E, Lv = NS.Engine, NS.Leveling
+    local f, here = Lv and Lv.Info(id), E.Here()
+    if not f or not here or not here.wx then return nil, "Sunstone can't tell where it takes you" end
+    local way, L = { here }, UnitLevel("player") or 1
+    for i, s in ipairs(NS.cdb.route and NS.cdb.route.enabled and NS.Route.stops or {}) do
+      if i > 30 then break end
+      if s.wx and (s.inst == nil or s.inst == here.inst) then way[#way + 1] = { wx = s.wx, wy = s.wy, m = s.m, inst = here.inst } end
+    end
+    local ok, far = Lg.OnTheWay(f, way, L, Lv.Usual(L))
+    if ok then return true, nil, true end
+    return false, far and "out of your way, " .. Lg.Where(f) or "slow for what it pays"
   end
 end
 
@@ -42,14 +53,14 @@ end
 
 -- The note's text for the quests on offer, or nil (nothing to say, or the one quest there is to be taken anyway is already clear)
 function Gv.Text(ids)
-  local take, later, leave = {}, {}, {}
+  local take, later, leave, ask = {}, {}, {}, {}
   table.sort(ids, function(a, b) return a < b end)
   for _, id in ipairs(ids) do
     local yes, why, wait = Gv.Advice(id)
-    local l = yes and (wait and later or take) or yes == false and leave
+    local l = yes and (wait and later or take) or yes == false and leave or yes == nil and why and ask
     if l then l[#l + 1] = Line(id, why) end
   end
-  if #take + #later + #leave == 0 then return nil end
+  if #take + #later + #leave + #ask == 0 then return nil end
   local out = {}
   if #take > 0 then out[#out + 1] = C("good", "Take") out[#out + 1] = table.concat(take, "\n") end
   if #later > 0 then -- (the log holds 40: taken while you're here, it saves the way back)
@@ -62,6 +73,13 @@ function Gv.Text(ids)
     out[#out + 1] = C("warn", "Leave for now")
     out[#out + 1] = table.concat(leave, "\n")
   end
+  local waiting = NS.LevelGuide and NS.LevelGuide.Unsure()
+  if #ask > 0 then
+    if #out > 0 then out[#out + 1] = " " end
+    out[#out + 1] = C("accent", waiting and "Not sure yet" or "Up to you")
+    out[#out + 1] = table.concat(ask, "\n")
+  end
+  if waiting and #ask > 0 then out[#out + 1] = " " out[#out + 1] = C("dim", "The guide is still working out your plan. This note fills in by itself.") end
   return table.concat(out, "\n")
 end
 
@@ -101,7 +119,7 @@ end
 
 function Gv.Hide(what)
   if what and open ~= what then return end
-  open = nil
+  open, shown = nil, nil
   if note then note:Hide() end
 end
 local function Put(what, title, text)
@@ -117,8 +135,10 @@ end
 function Gv.Show(what, ids)
   local text = Gv.On() and ids and #ids > 0 and Gv.Text(ids)
   if not text then Gv.Hide() return end
-  Put(what, NS.LevelGuide and NS.LevelGuide.Following() and "Leveling guide" or "Your round", text)
+  Put(what, NS.LevelGuide and (NS.LevelGuide.Following() or NS.LevelGuide.Waiting()) and "Leveling guide" or "Your round", text)
+  shown = ids
 end
+function Gv.Refresh() if shown and (open == "gossip" or open == "quest") then Gv.Show(open, shown) end end -- (the plan is there: the note says the rest)
 
 ---------------------------------------------------------------------------
 -- At a flight master: where to fly

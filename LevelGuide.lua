@@ -268,7 +268,7 @@ local function Steps(st)
     local c = { kind = s.kind, from = s.from, to = s.to, secs = s.t, xp = s.xp, travel = s.travel or 0, at = s.at, ids = s.ids or {}, m = s.m, train = s.train and { L = s.train.L, cost = s.train.cost, short = s.train.short,
                 m = s.train.at.m, x = s.train.at.x, y = s.train.at.y, name = s.train.at.name } or nil }
     if s.kind == "dungeon" then c.d, c.m, c.inside = s.d.n, s.d.m, s.inside
-    elseif s.kind == "grind" then c.m = s.pos.m
+    elseif s.kind == "grind" then c.m, c.pos = s.pos.m, { m = s.pos.m, wx = s.pos.wx, wy = s.pos.wy, inst = s.pos.inst }
     elseif s.kind == "quests" then
       c.place = { m = s.h.p.m, x = s.h.p.x, y = s.h.p.y, wx = s.h.p.wx, wy = s.h.p.wy, inst = s.h.p.inst }
       c.along, c.dq = {}, s.dq or {}
@@ -302,6 +302,45 @@ local function Givers(steps)
     end
   end
   return out
+end
+
+-- Where each of the steps ahead takes you, roughly: enough to know whether another quest's places are on the way (Lg.Later). Kept with the step.
+Lg.SPOTS, Lg.APART = 14, 150 -- places a step, yards between two of them
+local function Ways(steps)
+  local dq = {}
+  for _, e in ipairs(List(Lv.dq)) do dq[e.id] = e end
+  for _, c in ipairs(steps) do
+    if c.from > steps[1].from + Lg.AHEAD then break end
+    local all, way = {}, {}
+    local function Add(p)
+      if not (p and p.wx and p.inst) or #all >= Lg.SPOTS then return end
+      for _, q in ipairs(all) do if q.inst == p.inst and (q.wx - p.wx) ^ 2 + (q.wy - p.wy) ^ 2 < Lg.APART ^ 2 then return end end
+      all[#all + 1] = { m = p.m, wx = p.wx, wy = p.wy, inst = p.inst }
+    end
+    if c.kind == "grind" then Add(c.pos) end
+    if c.train then Add(E.Point(c.train.m, c.train.x, c.train.y)) end
+    local d = c.kind == "dungeon" and NS.Dungeons and NS.Dungeons.Get(c.d)
+    if d and d.m then Add(E.Point(d.m, d.x / 100, d.y / 100)) end
+    for _, id in ipairs(c.ids) do
+      local q = Lv.Facts()[id] or Lv.Hand(id)
+      if q then
+        if c.kind == "quests" or not d then for _, o in ipairs(List(q.O)) do Add(o.c and o.c[1]) end end
+        Add(q.F and q.F[1])
+        Add(q.S and q.S[1])
+      elseif dq[id] then Add(dq[id].at) end
+    end
+    local at = table.remove(all, 1) -- one after another, the nearest next
+    while at do
+      way[#way + 1] = at
+      local bi, bd
+      for i, p in ipairs(all) do
+        local dd = p.inst == at.inst and (p.wx - at.wx) ^ 2 + (p.wy - at.wy) ^ 2 or 1e12
+        if not bd or dd < bd then bi, bd = i, dd end
+      end
+      at = bi and table.remove(all, bi) or nil
+    end
+    c.way, c.pos = #way > 0 and way or nil, nil
+  end
 end
 
 -- the step you're at, finished: what's left of it is taken as done before the rest is planned
@@ -374,9 +413,54 @@ function Lg.Again()
     if not here or not here.wx or not NS.Safe("leveling guide", Lg.Make, false) then Lg.Again() end
   end)
 end
+-- The next levels are settled a good while before the way to 60 is: the first step starts as soon as it's known.
+local function Coming(steps) -- the next few after the one you're at, kept over a reload: Lg.Next goes on to them
+  local out, now = {}, Cfg().now
+  for _, s in ipairs(steps) do
+    if #out >= 4 then break end
+    if s ~= now then out[#out + 1] = s end
+  end
+  Cfg().coming = out
+end
+local function Early(st)
+  local steps = Steps(st)
+  if not steps[1] then return end
+  Ways(steps)
+  C_Timer.After(0, function() -- (not in the job: starting a step works out the route)
+    NS.Safe("leveling guide", function()
+      if not Cfg().follow or Cfg().now then return end
+      Coming(steps)
+      Lg.Begin(steps[1])
+      if NS.Giver then NS.Giver.Refresh() end
+    end)
+  end)
+end
+-- The step you're at in a plan that was still being made when it began: the plan goes on from it.
+local function Same(a, b)
+  if a.kind ~= b.kind or a.m ~= b.m or a.d ~= b.d then return false end
+  if a.kind ~= "quests" then return a.from == b.from end
+  local n, has = 0, {}
+  for _, id in ipairs(a.ids) do has[id] = true end
+  for _, id in ipairs(b.ids) do if has[id] then n = n + 1 end end
+  return n > 0 and n >= 0.5 * min(#a.ids, #b.ids)
+end
+local function Adopt(steps, kept)
+  local now = Cfg().now
+  if type(now) ~= "table" then return end
+  for i = 1, min(4, #steps) do
+    if Same(steps[i], now) then
+      for _ = 1, i - 1 do table.remove(steps, 1) end
+      now.way = now.way or steps[1].way
+      steps[1] = now
+      return
+    end
+  end
+  if not kept then table.insert(steps, 1, now) end
+end
 function Lg.Make(keep, done)
   if Lg.Busy() or Level() >= 60 or (InCombatLockdown and InCombatLockdown() and not plan) then return false end
   Lg.why = nil
+  if not keep then Cfg().coming = nil end
   if Lg.Waiting() and NS.cdb.route.enabled then R.sig = nil R.Compute(true) end -- (the old step's stops go at once)
   return E.Job("leveling", function()
     local at = E.Here()
@@ -388,13 +472,13 @@ function Lg.Make(keep, done)
     local now = keep and Cfg().now or nil
     if now then PlayNow(you, now) end
     if you.L >= 60 then return { st = nil, L = Level(), now = now } end
-    local best, bk
+    local best, bk, first
     local to = min(60, you.L + 8)
     if #Lg.TRY > 1 then
       for _, k in ipairs(Lg.TRY) do
         Use(k)
         local st = Lv.Simulate(you, { to = to, deep = 1, policy = k.policy, snap = false })
-        if st.L >= to and (not best or Took(st) < best) then best, bk = Took(st), k end
+        if st.L >= to and (not best or Took(st) < best) then best, bk, first = Took(st), k, st end
       end
     end
     bk = bk or Lg.TRY[1]
@@ -405,7 +489,7 @@ function Lg.Make(keep, done)
         k.grind = g
         Use(k)
         local st = Lv.Simulate(you, { to = to, deep = 1, policy = k.policy, snap = false })
-        if st.L >= to and Took(st) < best * Lg.WORTH then best, bk = Took(st), k end
+        if st.L >= to and Took(st) < best * Lg.WORTH then best, bk, first = Took(st), k, st end
       end
       if Lv.WithDungeons() then
         local k = {}
@@ -413,15 +497,17 @@ function Lg.Make(keep, done)
         k.visit = Lg.VISIT
         Use(k)
         local st = Lv.Simulate(you, { to = to, deep = 1, policy = k.policy, snap = false })
-        if st.L >= to and Took(st) < best then best, bk = Took(st), k end
+        if st.L >= to and Took(st) < best then best, bk, first = Took(st), k, st end
       end
     end
     Use(bk)
+    if first and not now then Early(first) end
     return { st = Lv.Simulate(you, { to = 60, deep = 1, policy = bk.policy }), L = Level(), now = now, you = you }
   end, function(res)
     if type(res) == "table" and res.st then
       res.steps = Steps(res.st)
       res.givers = res.steps[1] and Givers(res.steps) or nil
+      Ways(res.steps)
     end
     Lv.Rest()
     if type(res) ~= "table" or res.none then
@@ -434,9 +520,15 @@ function Lg.Make(keep, done)
     Lg.failed = nil
     plan = { L = res.L, at = time(), steps = res.steps or {}, to = res.st and res.st.at or {}, snap = res.st and res.st.snap or {}, givers = res.givers or {}, from = res.you, kept = res.now ~= nil or nil }
     Lg.zones = nil
-    if Cfg().follow and not Cfg().now then Lg.Begin(plan.steps[1]) end
+    if Cfg().follow then
+      Adopt(plan.steps, plan.kept)
+      if not Cfg().now then Lg.Begin(plan.steps[1])
+      elseif Lg.Finished(Cfg().now) then NS.Debounce("leveling guide", 2, function() NS.Safe("leveling guide", Lg.Check) end) end -- (done while the rest was worked out)
+      Coming(plan.steps)
+    end
     if done then NS.Safe("leveling guide", done) end
     Refresh()
+    if NS.Giver then NS.Safe("giver note", NS.Giver.Refresh) end
   end)
 end
 
@@ -519,6 +611,25 @@ end
 -- across the zone minutes; asked for by the user's mage, 24 December 2026: finished quests were left out with their taker through the next
 -- door, and every quest taken along the way sent the route off to do it.
 Lg.PASSING = 25 -- seconds out of the way: always worth it for one that's finished
+Lg.HOUR = 3600
+-- XP a second over the next hour or so of the plan. (By the step alone, one that's only two hand-ins paid so well a minute that nothing else ever
+-- measured up: every quest at the Sepulcher was "slower than your step", 25 December 2026.)
+function Lg.Bar()
+  local c, L = Lg.Now(), Level()
+  if not c then return Lv.Usual(L) end
+  local xp, secs = c.kind ~= "train" and c.xp or 0, c.secs or 0
+  local camp = Lg.CampSecs()
+  if c.kind == "grind" and camp then return E.KillXP(L, L) / camp end
+  for _, s in ipairs(plan and plan.steps or List(Cfg().coming)) do
+    if secs >= Lg.HOUR then break end
+    if s ~= c then
+      local part = min(1, max(0, Lg.HOUR - secs) / max(1, s.secs))
+      xp, secs = xp + s.xp * part, secs + s.secs * part
+    end
+  end
+  if xp <= 0 or secs <= 0 then return Lv.Usual(L) end
+  return secs >= 600 and xp / secs or min(xp / secs, 1.5 * Lv.Usual(L))
+end
 function Lg.Pays(id, taken)
   local c, here, f = Lg.Now(), E.Here(), Lv.Info(id)
   local q, L = E.Log()[id], Level()
@@ -535,9 +646,7 @@ function Lg.Pays(id, taken)
   local secs, xp = Lv.Extra(f, seq, L, Lg.PaceFactor(), has)
   if not secs then return false end
   if left <= 0 and secs <= Lg.PASSING then return true, secs, xp end
-  local camp = Lg.CampSecs()
-  local rate = c.kind == "quests" and (c.xp or 0) > 0 and (c.secs or 0) > 0 and c.xp / c.secs or c.kind == "grind" and camp and E.KillXP(L, L) / camp or Lv.Usual(L)
-  return xp / max(20, secs) >= Lv.K.theta * rate, secs, xp
+  return xp / max(20, secs) >= Lv.K.theta * Lg.Bar(), secs, xp
 end
 local near = {} -- { [quest] = { when it was looked at, worth handing in now } }
 local function HandIn(id) -- held for a later step, but finished: handed in now when that's hardly out of your way
@@ -573,6 +682,9 @@ function Lg.Begin(c)
   local cfg = Cfg()
   cfg.now, cfg.free, near = c, nil, {}
   if not c then return end
+  for i, s in ipairs(List(cfg.coming)) do
+    if s == c then for _ = 1, i do table.remove(cfg.coming, 1) end break end
+  end
   c.began, c.reach = time(), Lg.Reach()
   Hold()
   Changed()
@@ -748,12 +860,71 @@ function Lg.Status() -- the route has nothing to show: why
   return "Leveling guide: nothing for the route in this step right now. Open the guide to see it."
 end
 function Lg.InStep(id) local c = Lg.Now() return c ~= nil and Has(c.ids, id) end
--- One a giver has for you: take it now? -> true and what for, or false and why not (Giver.lua shows it). A third true: not for now, but there's room
--- for it in your log and the way back is saved.
+-- Would a quest in your log get done on this way, for what it's worth? way: places in order. -> yes; or false, and whether it's too far off it
+Lg.BYTHEWAY = 0.6 -- share of the plan's pace: less than for a quest you'd go to on its own, it's only while you're there
+Lg.FAR = 1000 -- yards off the way each of its places may be
+function Lg.OnTheWay(f, way, L, bar)
+  local function Off(cands) -- (looked at first: it's quick, and most are far from most steps)
+    for _, p in ipairs(cands) do
+      for _, w in ipairs(way) do if w.inst == p.inst and (w.wx - p.wx) ^ 2 + (w.wy - p.wy) ^ 2 <= Lg.FAR ^ 2 then return false end end
+    end
+    return true
+  end
+  if Off(f.F) then return false, true end
+  for _, o in ipairs(f.O) do if Off(o.c) then return false, true end end
+  local secs, xp = Lv.Extra(f, way, L, Lg.PaceFactor(), { done = false, left = 1 })
+  if not secs then return false, true end
+  return xp / max(20, secs) >= Lg.BYTHEWAY * bar, false
+end
+function Lg.Where(f) return Zone((f.O[1] and f.O[1].c[1] or f.F[1]).m) end -- the zone it's done in
+-- Does the plan come by a quest that's not on it, in the next levels, and does it pay by then? -> the step; or false and why not; or nil, there's
+-- no plan to go by yet. (With room in the log everything was "Take for later", even what the plan never goes near: the user, 25 December 2026.)
+local laterOf, laterAt = {}, nil
+function Lg.Later(id, f)
+  local steps, now, L0 = plan and plan.steps or List(Cfg().coming), Lg.Now(), Level()
+  local key = tostring(steps) .. tostring(now) .. L0
+  if laterAt ~= key then laterOf, laterAt = {}, key end
+  local m = laterOf[id]
+  if m then return m[1], m[2] end
+  local bar, reach, walk, slow, ways = Lg.Bar(), Lg.Reach(), nil, nil, 0
+  local function Try(s, way)
+    local L = max(L0, s.from or L0)
+    if not way or #way == 0 or L > L0 + Lg.AHEAD then return false end
+    ways = ways + 1
+    if f.lvl < L - 4 or f.req > L or not Lv.Fits(f, L, reach and reach + floor((L - L0) / 2)) then return false end
+    local ok, far = Lg.OnTheWay(f, way, L, bar)
+    if ok then return true end
+    if far then walk = true else slow = true end
+    return false
+  end
+  local here = now and not now.way and E.Here() -- (a step from before places were kept with it: by its route)
+  local hit = now and Try(now, now.way or here and here.wx and Way(now, here)) and now or nil
+  if not hit then for _, s in ipairs(steps) do if s ~= now and Try(s, s.way) then hit = s break end end end
+  if not hit and (ways == 0 or not plan) then return nil end -- (a few steps kept over a reload say what's on the way, not what isn't)
+  local out
+  if hit then out = { hit }
+  elseif slow then out = { false, "slow for what it pays" }
+  elseif walk then out = { false, "out of your way, " .. Lg.Where(f) }
+  else out = { false } end
+  laterOf[id] = out
+  return out[1], out[2]
+end
+local function DungeonAhead(d) -- on the plan? nil: no plan to go by yet
+  local steps = plan and plan.steps or List(Cfg().coming)
+  for _, s in ipairs(steps) do if s.kind == "dungeon" and s.d == d and s.from <= Level() + 12 then return true end end
+  if Lv.WithDungeons() and not plan then return nil end
+  return false
+end
+
+-- One a giver has for you: take it now? -> true and what for, or false and why not (Giver.lua shows it). A third true: not for now, but the plan comes
+-- by where it's done, there's room for it in your log and the way back is saved. nil and why: Sunstone can't say (yet).
+function Lg.Unsure() return Lg.Waiting() or Lg.Following() and not plan and Lg.Busy() end -- (the note fills in once the plan is there)
 function Lg.Advice(id)
   local c, L = Lg.Now(), Level()
-  if not c then return nil end
+  local wait = not c and Lg.Waiting() -- (between two steps: what the plan so far says for sure)
+  if not c and not wait then return nil end
   if X.Never(id) or Off(id) then return false, "you switched it off" end
+  c = c or { kind = "none" }
   if Has(c.ids, id) then return true end
   if Has(c.dq, id) then return true, "for a dungeon coming up" end
   if Has(c.along, id) then return true, "to deliver on a later step" end
@@ -762,27 +933,41 @@ function Lg.Advice(id)
   if dun and c.kind == "dungeon" and c.d == dun[1] then return true, "for " .. c.d end
   if Has(c.extra, id) then return true, "for a later step", true end
   if (c.kind == "quests" or c.kind == "grind") and Lg.Pays(id) then return true, "worth it on this round" end
-  for i, s in ipairs(plan and plan.steps or {}) do
+  for i, s in ipairs(plan and plan.steps or List(Cfg().coming)) do
     if (i > 1 or s ~= c) and s.from <= L + 12 and (Has(s.ids, id) or Has(s.along, id) or Has(s.dq, id)) then
       if room then return true, s.from > L and "for around level " .. s.from or "for a later step", true end
       return false, s.from > L and "comes later, around level " .. s.from or "comes on a later step"
     end
   end
   if dun then
+    local on = DungeonAhead(dun[1])
+    if on == nil and Lg.Unsure() then return nil, "still being worked out" end
+    if on == false then return false, "for " .. dun[1] .. ", not on your plan" end
     if room then return true, "for " .. dun[1], true end
     return false, "for " .. dun[1]
   end
   local f = Lv.Info(id)
   if not f then
-    if X.CanWait(id) then return true, "Sunstone can't place all of it, so it's not on the plan", true end
+    if X.CanWait(id) then return nil, "Sunstone can't tell where it takes you" end
     return false, "not in the guide"
   end
   if f.elite and not f.cls then return false, "needs a group" end
-  if f.lvl > L + Lv.K.over then return false, "level " .. f.lvl .. ", hard for you now" end
-  if not Lv.Fits(f, L, Lg.Reach()) then return false, f.foe and string.format("its enemies are about level %d, hard for you now", floor(f.foe + 0.5)) or "level " .. f.lvl .. ", hard for you now" end
+  -- (between two steps: only what the new plan can't change)
+  if wait and f.lvl >= L - 7 and f.lvl <= L + 12 then return nil, "still being worked out" end
   if f.slog then return false, string.format("slow for what it pays, about %d kills", floor(f.kills + 0.5)) end
   if f.lvl < L - 4 then return false, "far below you" end
-  if room then return true, "slower than your step, so no hurry", true end
+  if not wait then
+    local s, why = Lg.Later(id, f)
+    if s then
+      why = s == c and "on your way, no hurry" or s.from > L and string.format("you'll be in %s around level %d", Lg.Where(f), s.from) or "you'll be in " .. Lg.Where(f) .. " soon"
+      if room then return true, why, true end
+      return false, "your log is nearly full"
+    end
+    if s == nil then return nil, Lg.Unsure() and "still being worked out" or "no plan to go by yet" end
+    if why and f.lvl <= L + Lv.K.over and Lv.Fits(f, L, Lg.Reach()) then return false, why end
+  end
+  if f.lvl > L + Lv.K.over then return false, "level " .. f.lvl .. ", hard for you now" end
+  if not Lv.Fits(f, L, Lg.Reach()) then return false, f.foe and string.format("its enemies are about level %d, hard for you now", floor(f.foe + 0.5)) or "level " .. f.lvl .. ", hard for you now" end
   return false, "slower than your step"
 end
 
@@ -799,14 +984,39 @@ end
 Lg.TooHard = TooHard
 -- killing because the quests were too hard, and now you can take on more (Bear Form, a better weapon): quests again
 local function Outgrown(c) return c.kind == "grind" and Lg.Reach() ~= nil and Lg.Reach() > (c.reach or -3) end
+-- The step after this one, off the plan there is, when it still fits: you go on at once while the rest is worked out again. (Working out a whole
+-- plan takes the game a minute or more, and that was just when you'd handed in and stood among the quest givers, with no route and no note:
+-- the user, 25 December 2026.) nil: nothing that fits, a new plan first.
+function Lg.Next()
+  local cfg, L = Cfg(), Level()
+  local was, out = cfg.now, nil
+  for _, s in ipairs(List(cfg.coming)) do
+    if s.from < L - 2 or s.from > L + (s.kind == "quests" and 1 or 0) then break end
+    cfg.now = s -- (what's open in a step is asked with that step in mind)
+    local done = Lg.Finished(s)
+    local fits = not done and not TooHard(s) and not (s.kind == "grind" and L < (cfg.noGrind or 0)) and not (s.kind == "train" and cfg.noTrain == L)
+                 and not (s.kind == "dungeon" and not Lv.WithDungeons())
+    cfg.now = was
+    if fits then out = s end
+    if not done then break end
+  end
+  return out
+end
 function Lg.Check() -- anything new: the step done, or the character past it?
-  if not Lg.Following() or Lg.Busy() then return end
+  if not Lg.Following() then return end
   local c = Cfg().now
+  if Lg.Busy() then -- (the plan's being worked out: on to the next one it had, if that still fits)
+    local nxt = Lg.Finished(c) and Lg.Next()
+    if nxt then Lg.Begin(nxt) end
+    return
+  end
   local hard = Cfg().hard ~= Level() and TooHard(c) -- (once a level)
   if hard then Cfg().hard = Level() end
   if hard or Outgrown(c) or Lg.Finished(c) or (c.kind == "quests" and Level() >= (c.to or 60) + 2) then
+    local nxt = not hard and not Outgrown(c) and Lg.Next() or nil
     Cfg().now = nil
-    if not Lg.Make(false) then Lg.Again() end
+    if nxt then Lg.Begin(nxt) end
+    if not Lg.Make(nxt ~= nil) and not nxt then Lg.Again() end
   else
     Hold()
     Changed()
@@ -830,14 +1040,14 @@ function Lg.Skip() -- this step isn't for you: the plan goes on without it
   if not Lg.Make(false) then Changed() Lg.Again() end
   Refresh()
 end
-function Lg.Off() local cfg = Cfg() cfg.follow, cfg.now, cfg.held, cfg.free = false, nil, {}, nil end
+function Lg.Off() local cfg = Cfg() cfg.follow, cfg.now, cfg.held, cfg.free, cfg.coming = false, nil, {}, nil, nil end
 function Lg.Follow(on)
   local cfg = Cfg()
   cfg.follow = on and true or false
-  cfg.now, cfg.held, cfg.free, cfg.passed, cfg.noGrind, cfg.noTrain = nil, {}, nil, nil, nil, nil
+  cfg.now, cfg.held, cfg.free, cfg.passed, cfg.noGrind, cfg.noTrain, cfg.coming = nil, {}, nil, nil, nil, nil, nil
   if on then
     if not X.On() then X.SetOn(true) end
-    if plan and not plan.kept and plan.L == Level() and time() - plan.at < 600 then Lg.Begin(plan.steps[1]) -- (kept: it starts after the step you were at)
+    if plan and not plan.kept and plan.L == Level() and time() - plan.at < 600 then Lg.Begin(plan.steps[1]) Coming(plan.steps) -- (kept: it starts after the step you were at)
     elseif not Lg.Make(false) then Lg.Again() end
     if not NS.cdb.route.enabled then R.Enable(true) end
   else
@@ -1162,7 +1372,10 @@ local function Accepted(id)
   local f = Lv.Info(id)
   -- one you took yourself or a next one just offered: with this step if it pays for the time it adds, else it waits for its own
   if f and (c.kind == "quests" or c.kind == "grind") and Lg.Pays(id, true) then c.ids = List(c.ids) c.ids[#c.ids + 1] = id return end
-  if f and not Has(c.extra, id) then NS.Print((E.QuestName(id) or "that quest") .. " waits for a later step of the leveling guide. The Quests tab's On brings it onto the route now.") end
+  if f and not Has(c.extra, id) then
+    local yes = Lg.Advice(id)
+    NS.Print((E.QuestName(id) or "that quest") .. (yes == false and " isn't on the leveling guide's way, so it stays off the route." or " waits for a later step of the leveling guide.") .. " The Quests tab's On brings it onto the route now.")
+  end
 end
 local ranAt
 local function Ran() -- a dungeon you've been through counts as run, on the plan or not
@@ -1204,7 +1417,11 @@ function Lg:Init()
   C_Timer.After(20, function() -- (back in the game: the step you were at goes on, the rest is worked out again)
     if Cfg().follow and Level() < 60 and not plan then
       local c = Cfg().now
-      if type(c) ~= "table" or Lg.Finished(c) or Level() >= (c.to or 60) + 2 or TooHard(c) or Outgrown(c) then Cfg().now = nil end
+      if type(c) ~= "table" or Lg.Finished(c) or Level() >= (c.to or 60) + 2 or TooHard(c) or Outgrown(c) then
+        local nxt = Lg.Next()
+        Cfg().now = nil
+        if nxt then Lg.Begin(nxt) end
+      end
       NS.Safe("leveling guide", Lg.Make, Cfg().now ~= nil)
     end
   end)

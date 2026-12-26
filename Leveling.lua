@@ -631,7 +631,7 @@ function Lv.Extra(f, seq, L, pace, q)
   local e = ins[#ins]
   if e and e[1] == #seq then secs = secs + Leg(e[2], seq[#seq], Speed(L)) end -- (added at the end: the way back counts too)
   local left = q and (q.done and 0 or q.left or 1) or 1
-  return secs, E.AdjustedXP(f.lvl, f.xp, L) + f.kills * left * E.KillXP(L, f.lvl) + (f.cls and K.class * XPNEXT[min(59, L)] or 0)
+  return secs, E.AdjustedXP(f.lvl, f.xp, L) + f.kills * left * E.KillXP(L, f.lvl) * (f.slog and K.slog or 1) + (f.cls and K.class * XPNEXT[min(59, L)] or 0)
 end
 
 -- What's open around a place, and roughly what it's worth: enough to know which places to look at closely

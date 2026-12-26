@@ -327,6 +327,7 @@ function Rec.Kill(guid)
     CreditRep(k, gains)
   end
   if NS.Finds then NS.Safe("finds", NS.Finds.OnKill, k, guid) end
+  if NS.Rares then NS.Safe("rares", NS.Rares.Died, npc) end
 end
 
 local wasRested = false
