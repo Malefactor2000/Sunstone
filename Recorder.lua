@@ -700,16 +700,54 @@ local function Instance()
   if ok and (itype == "party" or itype == "raid") and type(name) == "string" then return name, id end
 end
 
+-- far too long for one go, and nothing in it showed which copy of the dungeon it was: likely several runs in one
+local function Several(r)
+  local usual = NS.Leveling and NS.Leveling.RUNTIME or {}
+  local mins = type(r) == "table" and (usual[r.d] or usual["The " .. tostring(r.d)])
+  return mins and not r.one and not r.copy and (r.t or 0) > mins * 60 * 2 or false
+end
+
 function Rec.FinishRun()
   local r = NS.cdb and NS.cdb.run
   NS.cdb.run = nil
   if type(r) ~= "table" then return end
   if r.inAt then r.t = r.t + math.max(0, (r.seen or time()) - r.inAt) end
   if Off() or r.t < 180 or ((r.k or 0) == 0 and (r.l or 0) == 0) then return end -- in and straight out
+  if Several(r) then return end
   local runs = Rec.DB().runs
   runs[#runs + 1] = { d = NS.Clean(r.d, 60), id = r.id, lvl = r.lvl, n = r.n, t = math.floor(r.t), k = r.k or 0,
-                      l = r.l or 0, c = r.c or 0, x = r.x or 0, v = r.v or 0, rv = r.rv or 0, i = r.i or {}, at = r.at }
+                      l = r.l or 0, c = r.c or 0, x = r.x or 0, v = r.v or 0, rv = r.rv or 0, i = r.i or {}, at = r.at, one = r.copy and true or nil }
   while #runs > MAX_RUNS do table.remove(runs, 1) end
+end
+
+local function NewRun(name, id, since)
+  local now = time()
+  NS.cdb.run = { d = name, id = id, lvl = UnitLevel("player"), n = math.max(1, GetNumGroupMembers and GetNumGroupMembers() or 1),
+                 t = 0, inAt = since or now, seen = now, at = since or now, k = 0, l = 0, c = 0, x = 0, v = 0, rv = 0, i = {} }
+  return NS.cdb.run
+end
+-- An enemy from another copy of the dungeon: it was reset while you were out. The run before ends where you left it.
+local function Copy(unit)
+  local r = Run()
+  if not r then return end
+  local c = NS.CopyOf(unit, r.id)
+  if not c or c == r.copy then return end
+  if r.copy then
+    local d, id, since = r.d, r.id, r.inAt
+    r.inAt = nil
+    Rec.FinishRun()
+    if Off() then return end
+    r = NewRun(d, id, since)
+  end
+  r.copy = c
+end
+Rec.Copy = Copy
+-- Runs from before 2.9.6 could be several in one (a dungeon reset and run again within 15 minutes): the ones too long for one go, once.
+function Rec.Untangle()
+  local db = Rec.DB()
+  if db.untangled then return end
+  db.untangled = true
+  for i = #db.runs, 1, -1 do if Several(db.runs[i]) then table.remove(db.runs, i) end end
 end
 
 local function Runs(login)
@@ -736,11 +774,7 @@ local function Runs(login)
       Rec.FinishRun()
     end
   end
-  if name and not NS.cdb.run and not Off() then
-    local now = time()
-    NS.cdb.run = { d = name, id = id, lvl = UnitLevel("player"), n = math.max(1, GetNumGroupMembers and GetNumGroupMembers() or 1),
-                   t = 0, inAt = now, seen = now, at = now, k = 0, l = 0, c = 0, x = 0, v = 0, rv = 0, i = {} }
-  end
+  if name and not NS.cdb.run and not Off() then NewRun(name, id) end
 end
 Rec.Runs = Runs
 
@@ -808,7 +842,7 @@ function Rec:Init()
   Rec.DB()
   wasRested = (GetXPExhaustion and GetXPExhaustion() or 0) > 0
   lastMoney = GetMoney()
-  NS.On("PLAYER_TARGET_CHANGED", function() Look("target"); CheckTarget() end)
+  NS.On("PLAYER_TARGET_CHANGED", function() Copy("target"); Look("target"); CheckTarget() end)
   NS.On("UNIT_HEALTH", function(unit)
     if unit == "target" then CheckTarget()
     elseif type(unit) == "string" and unit:find("^nameplate") then CheckUnit(unit) end
@@ -844,10 +878,11 @@ function Rec:Init()
     local r = NS.cdb and NS.cdb.run
     if type(r) == "table" and r.inAt then r.seen = time() end
   end)
-  NS.On("UPDATE_MOUSEOVER_UNIT", function() Look("mouseover") end)
-  NS.On("NAME_PLATE_UNIT_ADDED", function(unit) Look(unit) end)
+  NS.On("UPDATE_MOUSEOVER_UNIT", function() Copy("mouseover"); Look("mouseover") end)
+  NS.On("NAME_PLATE_UNIT_ADDED", function(unit) Copy(unit); Look(unit) end)
   NS.On("PLAYER_XP_UPDATE", OnXP)
   NS.On("PLAYER_LEVEL_UP", function() C_Timer.After(0.5, OnXP) end)
+  C_Timer.After(5, function() NS.Safe("runs", Rec.Untangle) end)
   NS.On("LOOT_OPENED", OnLootOpened)
   NS.On("LOOT_CLOSED", OnLootClosed)
   NS.On("QUEST_TURNED_IN", OnTurnedIn)

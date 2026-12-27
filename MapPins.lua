@@ -33,7 +33,7 @@ function Mp.Set(key, on)
   NS.Safe("map pins", Mp.Draw)
 end
 
-local GOLD, RED, BLUE, GRAY, GREEN = { 0.98, 0.78, 0.25 }, { 0.90, 0.40, 0.30 }, { 0.55, 0.75, 0.95 }, { 0.6, 0.55, 0.5 }, { 0.60, 0.78, 0.45 }
+local GOLD, RED, BLUE = { 0.98, 0.78, 0.25 }, { 0.90, 0.40, 0.30 }, { 0.55, 0.75, 0.95 }
 
 local used = 0
 function Mp.NewPin()
@@ -113,8 +113,18 @@ end
 -- d: { m, x, y (0-100), t, lines, glyph (media pin_<glyph>.png) or tex (a texture) or icon (a game icon, with coords), color, size,
 --      right, rightText, hide (its key for hiding it), least (the smooth map's zoom before it shows) }
 Mp.items = {}
+-- a mark without the round frame (d.bare: a dungeon's portal, a rare's skull): its picture is the whole pin
+function Mp.Bare(p, bare, inset)
+  if p.bare == bare then return end
+  p.bare = bare
+  if bare then p.rim:Hide(); p.bg:Hide() else p.rim:Show(); p.bg:Show() end
+  p.glyph:ClearAllPoints()
+  p.glyph:SetPoint("TOPLEFT", bare and 0 or inset, bare and 0 or -inset)
+  p.glyph:SetPoint("BOTTOMRIGHT", bare and 0 or -inset, bare and 0 or inset)
+end
 function Mp.Dress(p, d) -- a pin's look
   p.data = d
+  Mp.Bare(p, d.bare or false, 2.5)
   p:SetSize(d.size or 16, d.size or 16)
   local c = d.color or GOLD
   if d.icon then
@@ -394,6 +404,46 @@ local function LearnHealer()
 end
 Mp.LearnHealer = LearnHealer
 
+-- Dungeon and raid doors: a swirling portal each, like the game's own (a grey door looked just like a rare's silver mark, and lay on top of the
+-- portal another map add-on drew there: Shadowfang Keep, 25 December 2026). Several behind one door (the Scarlet Monastery's wings) are one portal.
+local PORTAL, RAID = { 0.30, 0.88, 0.92 }, { 0.50, 0.88, 0.35 }
+function Mp.Doors()
+  local lvl, at, out = UnitLevel("player") or 1, {}, {}
+  for _, d in ipairs(type(_G.SunstoneDungeons) == "table" and _G.SunstoneDungeons.list or {}) do
+    if d.m and d.x and d.y then
+      local key = string.format("%d:%.0f:%.0f", d.m, d.x, d.y)
+      if not at[key] then
+        at[key] = {}
+        out[#out + 1] = at[key]
+      end
+      table.insert(at[key], d)
+    end
+  end
+  for k, l in ipairs(out) do
+    local fit, off, raids, lines, whole
+    for _, d in ipairs(l) do
+      if lvl >= (d.lo or 1) - 1 and lvl <= (d.hi or 60) + 2 then -- (the one whose middle is nearest your level)
+        local y = math.abs(lvl - ((d.lo or 1) + (d.hi or 60)) / 2)
+        if not off or y < off then fit, off = d, y end
+      end
+      if d.raid then raids = (raids or 0) + 1 end
+      local head = d.n:match("^(.-): ")
+      if whole == nil then whole = head or false elseif whole ~= head then whole = false end
+    end
+    lines = {}
+    for _, d in ipairs(l) do
+      local levels = d.lo and (d.hi and d.hi ~= d.lo and string.format(", levels %d-%d", d.lo, d.hi) or ", level " .. d.lo) or ""
+      local kind = d.raid and "Raid" or "Dungeon"
+      lines[#lines + 1] = #l == 1 and (kind .. levels) or ((whole and d.n:sub(#whole + 3) or d.n) .. ": " .. kind:lower() .. levels)
+    end
+    local d = fit or l[1]
+    out[k] = { m = l[1].m, x = l[1].x, y = l[1].y, t = #l == 1 and l[1].n or whole or (#l .. " dungeons here"), glyph = "portal", bare = true,
+               color = raids == #l and RAID or PORTAL, size = fit and 21 or 18, lines = lines,
+               rightText = #l == 1 and "its page" or ("the page of " .. d.n), right = function() NS.Dungeons.Open(d) end }
+  end
+  return out
+end
+
 function Mp.Draw()
   local pins, T, E = NS.Pins(), NS.Travel, NS.Engine
   if not pins then return end
@@ -429,15 +479,7 @@ function Mp.Draw()
     end
   end
   if Mp.On("doors") and type(_G.SunstoneDungeons) == "table" then
-    local lvl = UnitLevel("player") or 1
-    for _, d in ipairs(_G.SunstoneDungeons.list or {}) do
-      if d.m and d.x and d.y then
-        local fits = lvl >= (d.lo or 1) - 1 and lvl <= (d.hi or 60) + 2
-        Put(pins, { m = d.m, x = d.x, y = d.y, t = d.n, glyph = "door", color = fits and GREEN or GRAY, size = fits and 17 or 14,
-                    lines = { (d.raid and "Raid" or "Dungeon") .. (d.lo and string.format(", levels %d-%d", d.lo, d.hi or d.lo) or "") }, rightText = "its page",
-                    right = function() NS.Dungeons.Open(d) end }, CONT)
-      end
-    end
+    for _, d in ipairs(Mp.Doors()) do Put(pins, d, CONT) end
   end
   if Mp.On("books") and E and NS.Factions2 and NS.Factions2.MissingBooks then
     for _, b in ipairs(NS.Factions2.MissingBooks()) do

@@ -21,6 +21,29 @@ local function Src() return type(_G.SunstoneDungeons) == "table" and _G.Sunstone
 local function List(t) return type(t) == "table" and t or {} end
 local function Secret(v) return issecretvalue and issecretvalue(v) end
 
+-- the game's own name for a fight, where it isn't the boss's (its DungeonEncounter table against Sunstone's lists, 26 December 2026):
+-- its "you won" event uses these
+local FIGHT = {
+  ["butcher"] = { "baron" }, -- (Ruins of Lordaeron: never ticked off, so a cleared run never counted as cleared)
+  ["geilhast"] = { "gelihast" }, ["infurnus"] = { "magmatus" }, ["kirtonos"] = { "kirtonos the herald" }, ["ras frostwhisperer"] = { "ras frostwhisper" },
+  ["jammalan and ogom"] = { "jammalan the prophet", "ogom the wretched" },
+  ["atalai defenders"] = { "gasher", "hukku", "loro", "mijan", "zolo", "zullor" }, ["mana elemental"] = { "arcanic enigma" },
+}
+-- down for certain once another is: a stage of the same fight that leaves no body to see and gets no word of its own from the game
+local WITH = {
+  ["Sneed"] = "Sneed's Shredder", ["High Inquisitor Whitemane"] = "Scarlet Commander Mograine", ["Warchief Rend Blackhand"] = "Gyth",
+  ["Chief Ukorz Sandscalp"] = "Ruuzlu",
+}
+-- a cleared run can do without these: skipped, summoned, hidden, or plain enemies with loot of their own
+local OPTIONAL = {
+  ["Fel Steed / Shadow Charger"] = true, ["Arugal's Voidwalker"] = true, ["Sergeant Bly"] = true, ["Gahz'rilla"] = true, ["Solakar Flamewreath"] = true,
+  ["Primeval Elemental"] = true, ["Arcanic Enigma"] = true, ["Gordok Tribute"] = true,
+}
+local CHEST = { ["Gordok Tribute"] = true } -- (loot with a page of its own, nothing to kill)
+-- only one of these comes out per run
+local ONE_OF = { ["Blackrock Depths"] = { ["Gorosh the Dervish"] = true, ["Grizzle"] = true, ["Eviscerator"] = true, ["Ok'thor the Breaker"] = true,
+                                          ["Anub'shiah"] = true, ["Hedrum the Creeper"] = true } }
+
 -- names compared without case, a leading "the", or punctuation ("Zul'Farrak" = "zulfarrak")
 local function Norm(s)
   if type(s) ~= "string" or Secret(s) then return nil end
@@ -71,8 +94,8 @@ local function NpcID(guid)
 end
 
 ---------------------------------------------------------------------------
--- The run: from entering to leaving (out and back within 15 minutes is the same run). Kept in SunstoneCharDB.dtrack, so
--- a /reload or a disconnect inside doesn't lose it.
+-- The run: from entering to leaving (out and back within 15 minutes is the same run, unless the dungeon was reset: see Copy).
+-- Kept in SunstoneCharDB.dtrack, so a /reload or a disconnect inside doesn't lose it.
 ---------------------------------------------------------------------------
 local function State()
   local s = NS.cdb and NS.cdb.dtrack
@@ -109,15 +132,16 @@ end
 Bt.Current = Current
 
 local function AllDown(s, d)
-  local k = s.kills[d.n] or {}
-  local any = false
+  local k, one = s.kills[d.n] or {}, ONE_OF[d.n]
+  local any, came = false, one == nil
   for _, b in ipairs(List(d.bosses)) do
-    if not b.rare then
+    if one and one[b.n] then came = came or k[b.n] ~= nil
+    elseif not b.rare and not OPTIONAL[b.n] then
       any = true
       if not k[b.n] then return false end
     end
   end
-  return any
+  return any and came
 end
 
 -- every boss of every entry that shares this instance, by creature and by name
@@ -157,6 +181,7 @@ local function Down(hit, piece)
     for _, n in ipairs(hit.pieces[1]) do if not p[n] then return Redraw() end end
   end
   k[b.n] = math.floor(Elapsed(s))
+  if WITH[b.n] then k[WITH[b.n]] = k[WITH[b.n]] or k[b.n] end
   s.wing = d.n -- a kill says which wing this is
   if AllDown(s, d) then s.done = true end
   Redraw()
@@ -179,17 +204,35 @@ local function Check(unit)
   local okn, name = pcall(UnitName, unit) -- a creature's name (never a player's: those are left out above)
   local n = okn and Norm(name)
   hit = n and ix.name[n]
-  if hit then Down(hit, n) end
+  if hit then return Down(hit, n) end
 end
 Bt.Check = Check
+
+-- an enemy from another copy of this dungeon: it was reset since your last visit, so this is a new run, from when you came in
+local function Copy(unit)
+  local s = State()
+  if not (s and s.inAt) then return end
+  local c = NS.CopyOf(unit, s.id)
+  if not c or c == s.copy then return end
+  if s.copy then
+    local since = s.inAt
+    s = NewRun(s.d, s.id)
+    s.inAt = since
+    if not (NS.db and NS.db.dtrackOff) then Bt.Show() end
+  end
+  s.copy = c
+end
+Bt.Copy = Copy
 
 -- the game's own word that a boss fight was won
 local function Won(name)
   local s = State()
   if not (s and s.inAt) then return end
   local n = Norm(name)
-  local hit = n and Index(s).name[n]
-  if hit then Down(hit) end
+  if not n then return end
+  local names = Index(s).name
+  if names[n] then return Down(names[n]) end
+  for _, other in ipairs(FIGHT[n] or {}) do if names[other] then Down(names[other]) end end
 end
 
 ---------------------------------------------------------------------------
@@ -457,7 +500,7 @@ end
 
 -- a boss's row: its face (gray, with a tick, once it's down), name and time
 local function PutBoss(i, y, b, d, at)
-  local label = b.rare and (b.n .. "  (rare)") or b.n
+  local label = b.n
   local color = at and NS.C.good or (b.rare and NS.C.dim or NS.C.text)
   local r = Put(i, y, label, color, at and Clock(at) or nil, at ~= nil)
   r:SetHeight(FACE_H)
@@ -594,13 +637,28 @@ function Redraw()
   else
     local k = s.kills[d.n] or {}
     local shown = 0
-    for _, b in ipairs(List(d.bosses)) do
-      local at = k[b.n]
-      if not (hideDown and at) then
-        n = n + 1
-        PutBoss(n, y, b, d, at)
-        y = y - FACE_H
-        shown = shown + 1
+    -- the bosses, then the rares under a line of their own: one that isn't up this time isn't a boss you missed
+    for pass = 1, 2 do
+      local said = false
+      for _, b in ipairs(List(d.bosses)) do
+        local at = k[b.n]
+        if (b.rare and 2 or 1) == pass and not CHEST[b.n] and not (hideDown and at) then
+          if pass == 2 and not said then
+            said = true
+            if s.done or shown == 0 then
+              n = n + 1
+              Put(n, y, "Every boss is down.", NS.C.good, nil, nil)
+              y = y - ROW_H
+            end
+            n = n + 1
+            Put(n, y, "Rare, often not there:", NS.C.dim, nil, nil).tip = "These only show up on some runs. The dungeon counts as cleared without them."
+            y = y - ROW_H
+          end
+          n = n + 1
+          PutBoss(n, y, b, d, at)
+          y = y - FACE_H
+          shown = shown + 1
+        end
       end
     end
     if shown == 0 then
@@ -727,8 +785,9 @@ function Bt:Init()
     if type(unit) ~= "string" then return end
     if unit == "target" or unit == "focus" or unit == "mouseover" or unit:find("^nameplate") or unit:find("^boss") then Check(unit) end
   end)
-  NS.On("PLAYER_TARGET_CHANGED", function() Check("target") end)
-  NS.On("UPDATE_MOUSEOVER_UNIT", function() Check("mouseover") end)
+  NS.On("PLAYER_TARGET_CHANGED", function() Copy("target"); Check("target") end)
+  NS.On("UPDATE_MOUSEOVER_UNIT", function() Copy("mouseover"); Check("mouseover") end)
+  NS.On("NAME_PLATE_UNIT_ADDED", Copy)
   NS.On("NAME_PLATE_UNIT_REMOVED", function(unit) Check(unit) end)
   NS.On("ENCOUNTER_END", function(_, name, _, _, success) if success == 1 or success == true then Won(name) end end)
   NS.On("BOSS_KILL", function(_, name) Won(name) end)

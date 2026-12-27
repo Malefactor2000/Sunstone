@@ -58,9 +58,13 @@ local PLAN_SPEC = {
   ["hunter-marksmanship-raid"] = "Marksmanship", ["rogue-combat"] = "Combat", ["rogue-combat-raid"] = "Combat", ["rogue-mutilate-raid"] = "Assassination",
   ["priest-shadow"] = "Shadow", ["priest-shadow-raid"] = "Shadow", ["priest-holy"] = "Holy", ["shaman-enhancement"] = "Enhancement",
   ["shaman-enhancement-raid"] = "Enhancement", ["shaman-restoration"] = "Restoration", ["shaman-tank"] = "Enhancement",
-  ["mage-frost"] = "Frost", ["mage-fire-raid"] = "Fire", ["warlock-leveling"] = "Affliction", ["warlock-solo"] = "Demonology",
+  ["warrior-arms-raid"] = "Arms", ["shaman-elemental-raid"] = "Elemental", ["warlock-destruction-raid"] = "Destruction", ["warlock-affliction-raid"] = "Affliction", ["druid-balance-raid"] = "Balance",
+  ["mage-frost"] = "Frost", ["mage-arcane"] = "Arcane", ["warlock-leveling"] = "Affliction", ["warlock-solo"] = "Demonology",
   ["warlock-demonology-raid"] = "Demonology", ["druid-feral"] = "Feral (Cat)", ["druid-bear"] = "Feral (Bear)",
   ["druid-cat-raid"] = "Feral (Cat)", ["druid-restoration"] = "Restoration",
+  ["paladin-balanced"] = "Protection", ["paladin-tank-healer"] = { "Protection", heal = "Holy" }, ["paladin-balanced-heal"] = "Holy",
+  ["warrior-balanced"] = { "Protection", dps = "Fury" }, ["druid-balanced"] = { "Feral (Bear)", dps = "Feral (Cat)" }, -- (two jobs: the goal says which)
+  ["priest-balanced"] = "Holy", ["druid-balanced-heal"] = "Restoration", ["shaman-balanced-heal"] = "Restoration",
 }
 -- Which weapon's DPS the "dps" weight is about; other weapon kinds use dpsmelee (or nothing).
 local DPS_KIND = { WARLOCK = "wand", MAGE = "wand", PRIEST = "wand", HUNTER = "ranged" }
@@ -141,13 +145,16 @@ end
 local function Weights(class, level, planId) -- planId: another character's; left out = yours
   local D = NS.Engine and NS.Engine.Data()
   local c = D and D.weights[class]
+  local goal
   if not planId then
     local plan = NS.ActivePlan and NS.ActivePlan()
     planId = plan and plan.id or "none"
+    goal = NS.TalentGoal and NS.TalentGoal()
   end
-  local key = class .. level .. tostring(planId)
-  if weightCache[key] then return weightCache[key], weightCache[key .. "spec"] end
   local spec = PLAN_SPEC[planId] or "Leveling"
+  if type(spec) == "table" then spec = goal and spec[goal] or spec[1] end
+  local key = class .. level .. tostring(planId) .. spec
+  if weightCache[key] then return weightCache[key], weightCache[key .. "spec"] end
   local out = At(c, spec, level) or SIMPLE[CLASS_SIMPLE[class] or "caster"]
   -- The damage curves leave armor out (or nearly), so cloth with a point of Intellect beat leather or mail for a
   -- melee or hunter playing alone. Playing solo, every hit you take costs time to heal or eat back: armor counts.

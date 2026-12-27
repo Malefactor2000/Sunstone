@@ -506,6 +506,7 @@ local function Put(d, u, v, size, colour, glyph, num, least, p)
   p = p or Pin()
   p.d, p.u, p.v, p.least = d, u, v, least or 0
   p:SetSize(size, size)
+  if NS.MapPins and NS.MapPins.Bare then NS.MapPins.Bare(p, d.src and d.src.bare or false, 2.5) end
   p.rim:SetVertexColor(colour[1], colour[2], colour[3], 1)
   if glyph then
     p.glyph:SetTexture(glyph)

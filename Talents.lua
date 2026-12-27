@@ -78,13 +78,95 @@ function NS.ClassPlans(class)
   return p
 end
 
--- The first built-in plan for this class that serves the goal (solo, leveling, dungeons, tank, heal, dps).
-function NS.PlanFor(class, goal)
+-- The built-in plans for this class that serve the goal (solo, leveling, dungeons, tank, heal, dps): one, or a few to
+-- choose from: an efficient and a survivable one (way = "fast" / "safe"), or different trees (way = "Elemental").
+function NS.PlansFor(class, goal)
+  local out = {}
   for _, p in ipairs(NS.ClassPlans(class)) do
     for _, g in ipairs(p.goals or {}) do
-      if g == goal then return p end
+      if g == goal then out[#out + 1] = p break end
     end
   end
+  return out
+end
+
+-- One of them: the way asked for, else the first.
+function NS.PlanFor(class, goal, way)
+  local list = NS.PlansFor(class, goal)
+  if way then for _, p in ipairs(list) do if p.way == way then return p end end end
+  return list[1]
+end
+
+NS.WAYS = {
+  { "fast", "Efficient", "The most damage, the least waiting between fights" },
+  { "safe", "Survivable", "Slower, but hard to kill" },
+  { "Balanced", "Balanced", "A bit of both: good at the main job, with real damage or a backup tank on top" },
+  { "Tank + healer", "Tank + healer", "Tanks with a shield and heals between the hits, for itself and the group" },
+  { "Pure tank", "Pure tank", "Holds a whole pack and stays alive under it. Its own damage doesn't count" },
+  { "Pure healer", "Pure healer", "Keeps the tank up under a big pull and makes the Mana last. No points spent on damage" },
+}
+
+function NS.WayName(way)
+  for _, w in ipairs(NS.WAYS) do if w[1] == way then return w[2], w[3] end end
+  return way
+end
+
+-- The way this character goes for a goal with more than one build: the one picked on the Talents tab. Nothing picked: the build
+-- the points already spent fit better, so nobody is told to start over; with nothing to go by, survivable for Solo and
+-- efficient for the rest. nil when the goal has one build.
+local wayCache = {}
+function NS.TalentWay(goal)
+  local _, class = UnitClass("player")
+  goal = goal or NS.TalentGoal()
+  local list = goal ~= "custom" and NS.PlansFor(class, goal) or {}
+  if #list < 2 then return nil end
+  local db = NS.cdb and NS.cdb.talents or {}
+  local here = db.trees and db.trees[goal] -- (a tank build picked for tanking stays when another goal gets its own pick)
+  for _, p in ipairs(list) do if p.way and p.way == here then return p.way end end
+  for _, p in ipairs(list) do if p.way and (p.way == db.way or p.way == db.tree) then return p.way end end
+  local c = wayCache[goal]
+  if c and GetTime() - c[2] < 5 then return c[1] end
+  local ranks = T.Read() or {}
+  local fit, top, tie = nil, -1, false
+  for _, p in ipairs(list) do
+    local target, n = {}, 0
+    for lvl = 10, math.min(UnitLevel("player") or 1, 60) do
+      local s = p.steps[lvl]
+      if s then target[s[1]:lower()] = math.max(target[s[1]:lower()] or 0, s[2]) end
+    end
+    for k, r in pairs(target) do n = n + math.min(r, ranks[k] or 0) end
+    if n > top then fit, top, tie = p.way, n, false elseif n == top then tie = true end
+  end
+  if tie or top <= 0 then
+    fit = list[1].way
+    for _, p in ipairs(list) do if p.way == (goal == "solo" and "safe" or "fast") or (p.way == "Balanced" and (goal == "tank" or goal == "heal")) then fit = p.way end end
+  end
+  wayCache[goal] = { fit, GetTime() }
+  return fit
+end
+
+-- The builds to choose from for the goal: { key, name, about, the plan's own words }, none when it has only one.
+function NS.Ways(goal)
+  local _, class = UnitClass("player")
+  goal = goal or NS.TalentGoal()
+  local list, out = goal ~= "custom" and NS.PlansFor(class, goal) or {}, {}
+  if #list < 2 then return out end
+  for _, p in ipairs(list) do if p.way then local name, about = NS.WayName(p.way); out[#out + 1] = { p.way, name, about, p.why } end end
+  return out
+end
+
+function NS.SetTalentWay(way)
+  local _, class = UnitClass("player")
+  local ok
+  for _, p in ipairs(NS.ClassPlans(class)) do if p.way == way then ok = true end end
+  if not ok or not way then return false end
+  local db = NS.cdb.talents
+  if way == "fast" or way == "safe" then db.way = way else -- (one pick doesn't undo the other)
+    db.tree, db.trees = way, db.trees or {}
+    db.trees[NS.TalentGoal()] = way
+  end
+  NS.PlanChanged()
+  return true
 end
 
 -- A custom plan the desktop helper sent for this character, if any.
@@ -94,10 +176,10 @@ function NS.CustomPlan()
   if o and o.class == class and o.steps then return o end
 end
 
--- The group roles each class can really fill (the player's call, 2026-11-27); every class can level.
+-- The group roles each class can really fill (the player's call, 2026-11-27; priest and paladin damage added 2026-12-26); every class can level.
 NS.CLASS_ROLES = {
-  WARRIOR = { tank = true, dps = true }, PALADIN = { heal = true, tank = true }, HUNTER = { dps = true },
-  ROGUE = { dps = true }, PRIEST = { heal = true }, SHAMAN = { heal = true, dps = true }, MAGE = { dps = true },
+  WARRIOR = { tank = true, dps = true }, PALADIN = { heal = true, tank = true, dps = true }, HUNTER = { dps = true },
+  ROGUE = { dps = true }, PRIEST = { heal = true, dps = true }, SHAMAN = { heal = true, dps = true }, MAGE = { dps = true },
   WARLOCK = { dps = true }, DRUID = { heal = true, tank = true, dps = true },
 }
 local GROUP_ROLE = { tank = true, heal = true, dps = true }
@@ -142,13 +224,17 @@ end
 function NS.SetTalentGoal(goal)
   if not NS.GoalAvailable(goal) then return false end
   NS.cdb.talents.goal = goal
-  -- the role picks the stat weights: score the gear again for it
+  NS.PlanChanged()
+  return true
+end
+
+-- Another goal or way: the plan picks the stat weights, so the gear is scored again for it.
+function NS.PlanChanged()
   if NS.Upgrades and NS.Upgrades.Evaluate and NS.Upgrades.evaluated and not NS.Upgrades.scanning then
     NS.Debounce("upgradesEval", 0.3, NS.Upgrades.Evaluate)
   end
   if NS.Window and NS.Window.Refresh then NS.Window.Refresh() end
   T.Refresh()
-  return true
 end
 
 -- What a goal is called on screen.
@@ -165,7 +251,7 @@ function NS.ActivePlan()
   local _, class = UnitClass("player")
   local goal = NS.TalentGoal()
   if goal == "custom" then return NS.CustomPlan() or NS.PlanFor(class, "leveling") end
-  return NS.PlanFor(class, goal)
+  return NS.PlanFor(class, goal, NS.TalentWay(goal))
 end
 
 -- Every talent of this character's class with its tooltip text, for planning in the helper.
@@ -324,7 +410,7 @@ function T:Init()
   C_Timer.After(6, function() if NS.cdb.talents.popup then NS.Safe("talents", T.Show, false) end end)
 end
 
-NS.Command("talents", "- what to take now (add 'plan' for the whole plan, 'goal <name>' to pick a goal, 'off'/'on' for popups)", function(rest)
+NS.Command("talents", "- what to take now (add 'plan' for the whole plan, 'goal <name>' to pick a goal, 'build <name>' to pick a build, 'off'/'on' for popups)", function(rest)
   rest = (rest or ""):lower()
   local want = rest:match("^goal%s*(.*)$")
   if want then
@@ -345,6 +431,13 @@ NS.Command("talents", "- what to take now (add 'plan' for the whole plan, 'goal 
     else
       NS.Print("talent goal is " .. NS.GoalLabel(NS.TalentGoal()) .. ". Pick one: " .. table.concat(names, ", ") .. ".")
     end
+  elseif rest:match("^build") or rest == "efficient" or rest == "survivable" then
+    local want, names, pick = rest:gsub("^build%s*", ""), {}, nil
+    for _, w in ipairs(NS.Ways()) do names[#names + 1] = w[2]; if w[2]:lower() == want then pick = w[1] end end
+    if #names == 0 then NS.Print("There is one build for " .. NS.GoalLabel(NS.TalentGoal()) .. ", so there's nothing to choose.") return end
+    if not pick then NS.Print("Builds for " .. NS.GoalLabel(NS.TalentGoal()) .. ": " .. table.concat(names, ", ") .. ". Pick one with /sun talents build <name>.") return end
+    NS.SetTalentWay(pick)
+    NS.Print("talent build: " .. NS.WayName(pick) .. " - " .. ((NS.ActivePlan() or {}).name or "?"))
   elseif rest == "plan" then T.PrintPlan()
   elseif rest == "off" then NS.cdb.talents.popup = false; NS.Print("talent popups off (/sun talents on to undo).")
   elseif rest == "on" then NS.cdb.talents.popup = true; NS.Print("talent popups on.")

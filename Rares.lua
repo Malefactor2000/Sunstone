@@ -1,4 +1,4 @@
--- Sunstone: rare creatures on the map. Every spot one is known to spawn at has a silver mark; the mark turns purple while that rare is up where the
+-- Sunstone: rare creatures on the map. Every spot one is known to spawn at has a silver skull; the mark turns purple while that rare is up where the
 -- game shows it to you (its name bar, your target, or under the mouse), and back to silver when it's dead, not there any more, or a few minutes
 -- out of sight. (Asked for 25 December 2026: "All rares get a silver mark where they're known to spawn ... they turn back to silver if they're not
 -- currently up and active". Purple, not gold: every other colour on the map means something else already.)
@@ -18,7 +18,7 @@ Ra.STAY = 5 * 60         -- seconds a mark stays purple once the rare is out of 
 Ra.AGAIN = 10 * 60       -- seconds before the same rare is said again
 local TICK, MISSED, EMPTY = 5, 3, 25 -- standing within EMPTY yards of a purple mark for MISSED looks without seeing it: not there any more
 local OLD = { 200000, 244999 }       -- Season of Discovery's creatures, still in the database and not in Forever
-local SILVER, PURPLE = { 0.80, 0.84, 0.90 }, { 0.84, 0.28, 1 }
+local SILVER, PURPLE = { 0.88, 0.91, 0.97 }, { 0.84, 0.28, 1 }
 
 function Ra.On() return Mp.On("rares") and true or false end
 local function Say() return not (NS.db and NS.db.rareSay == false) end
@@ -90,7 +90,7 @@ local LINES = {
 }
 
 local function Mark(npc, i, m, x, y, mine)
-  local d = { npc = npc, of = i, m = m, x = x, y = y, x0 = x, y0 = y, m0 = m, t = i.n, lines = LINES, glyph = "rare", color = SILVER, size = 13, mine = mine,
+  local d = { npc = npc, of = i, m = m, x = x, y = y, x0 = x, y0 = y, m0 = m, t = i.n, lines = LINES, glyph = "rare", bare = true, color = SILVER, size = 16, mine = mine,
               hide = Mp.HideKey("r" .. npc, m, x, y) }
   i.marks[#i.marks + 1] = d
   marks[#marks + 1] = d
@@ -148,7 +148,7 @@ function Ra.Info(npc) return info and info[npc] end
 ---------------------------------------------------------------------------
 local shown -- what's up, as last drawn
 local function Silver(d)
-  d.up, d.color, d.size, d.m, d.x, d.y, d.sheet = nil, SILVER, 13, d.m0, d.x0, d.y0, nil
+  d.up, d.color, d.size, d.m, d.x, d.y, d.sheet = nil, SILVER, 16, d.m0, d.x0, d.y0, nil
 end
 -- the rare's mark as its state says: the one nearest to where it was seen turns purple and stands there
 function Ra.Settle(npc)
@@ -173,7 +173,7 @@ function Ra.Settle(npc)
     best.p = at
   end
   Ra.live = true
-  best.up, best.color, best.size, best.m, best.x, best.y, best.sheet = true, PURPLE, 18, s.m, s.x, s.y, nil
+  best.up, best.color, best.size, best.m, best.x, best.y, best.sheet = true, PURPLE, 20, s.m, s.x, s.y, nil
 end
 
 local function Rare(npc, unit) -- what the game calls it; where it doesn't say, the data
@@ -329,7 +329,7 @@ function Ra.Draw()
       k = k + 1
       mini[k] = mini[k] or Mp.NewPin()
       Mp.Dress(mini[k], d)
-      mini[k]:SetSize(15, 15)
+      mini[k]:SetSize(17, 17)
       pins:AddMinimapIconMap(REF, mini[k], d.m, d.x / 100, d.y / 100, true, false)
     end
   end

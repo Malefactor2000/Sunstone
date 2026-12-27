@@ -346,13 +346,16 @@ local function Steps(rows, token, list, plan)
   end
 end
 local function PlanName(token, id)
-  for _, p in ipairs(NS.PLANS and NS.PLANS[token] or {}) do if p.id == id then return p.name end end
+  for _, p in ipairs(NS.PLANS and NS.PLANS[token] or {}) do if p.id == id then return p.name, p.way end end
 end
 
 local function RotationPage(token, r)
   local rows = {}
-  local plan = PlanName(token, r.plan)
-  if plan then rows[1] = { t = "Goes with the talent plan: " .. plan, d = token == Mine() and "Pick its goal on the Talents tab." or nil, dim = true } end
+  local plan, way = PlanName(token, r.plan)
+  if plan then
+    local pick = way and NS.WayName(way)
+    rows[1] = { t = "Goes with the talent plan: " .. plan, d = token == Mine() and (pick and "Pick its goal and " .. pick .. " on the Talents tab." or "Pick its goal on the Talents tab.") or nil, dim = true }
+  end
   rows[#rows + 1] = { h = r.l1 }
   Steps(rows, token, r.single, r.plan)
   rows[#rows + 1] = { h = r.l2 }

@@ -12,7 +12,7 @@
 --     before use.
 
 local ADDON, NS = ...
-NS.version = "2.9.5"
+NS.version = "2.9.6"
 
 function NS.CharKey() return (UnitName("player") or "?") .. "-" .. (GetRealmName() or "?") end
 
@@ -196,6 +196,16 @@ function NS.GUID(unit)
   local g = UnitGUID(unit)
   if g == nil or (issecretvalue and issecretvalue(g)) then return nil end
   return g
+end
+-- Which copy of a dungeon you're in: the game stamps each copy's own number on the enemies inside (a reset dungeon is a new copy).
+-- nil when this unit can't tell: not an enemy, not of this map (a companion you brought along), or hidden from addons.
+function NS.CopyOf(unit, map)
+  local ok, foe = pcall(UnitCanAttack or function() end, "player", unit)
+  if not ok or (issecretvalue and issecretvalue(foe)) or not foe then return nil end
+  local g = NS.GUID(unit)
+  if type(g) ~= "string" then return nil end
+  local kind, _, _, inst, copy = strsplit("-", g)
+  if (kind == "Creature" or kind == "Vehicle") and tonumber(inst) == map then return tonumber(copy) end
 end
 
 -- The map library (libs\HereBeDragons; TomTom's copy if that one is newer).

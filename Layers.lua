@@ -12,7 +12,7 @@ local _, NS = ...
 local L = NS.Module("Layers")
 NS.Layers = L
 
-local floor, abs, sqrt, max, ceil = math.floor, math.abs, math.sqrt, math.max, math.ceil
+local floor, abs, sqrt, min, max, ceil = math.floor, math.abs, math.sqrt, math.min, math.max, math.ceil
 local yield = coroutine.yield
 local SQ2 = sqrt(2)
 local STEP_S, STEP_D, SWIM_STEP = 2.5, 3.3, 6.5   -- most height between neighbouring floors (heights are whole yards here)
@@ -228,6 +228,78 @@ local function At(R, x, y, down, rad)
     end
     if any then return out end
   end
+end
+
+-- The floors where someone stands, nearest a spot (up to `rad` cells off): { [key] = true }, or nil. ok(code): only such floors.
+-- (Two people a few yards apart can be on two storeys: Apothecary Zinge has a guard of the Royal Quarter 27 yards overhead. The
+-- nearer one's floor it is.)
+local function Marked(R, x, y, rad, ok)
+  local ci, cj = CellOf(R, x, y)
+  local all, best, bd = {}, nil, nil
+  for i = ci - rad, ci + rad do
+    for j = cj - rad, cj + rad do
+      local fl = Floors(R, i, j)
+      for n = 1, fl and #fl or 0 do
+        if Stand(fl[n]) and ok(fl[n]) then
+          local cx, cy = Centre(R, i, j)
+          local d = (cx - x) ^ 2 + (cy - y) ^ 2
+          local k = Key(R, i, j, n)
+          all[k] = d
+          if not bd or d < bd then best, bd = k, d end
+        end
+      end
+    end
+  end
+  if not best then return nil end
+  local h, g = Height(Code(R, best)), {}
+  for k, d in pairs(all) do
+    if d <= bd + 0.1 and abs(Height(Code(R, k)) - h) < 3 then g[k] = true end
+  end
+  return g
+end
+
+-- Down in Undercity, the Royal Quarter's halls lie right over the Apothecarium: a spot there has a floor in each. Which one is
+-- meant: the only one there is; else the one someone stands on right there; else the one at the height of the nearest people
+-- (up to 24 yards off) that has a floor here too; else any of them. -> { [key] = true }, and its height when it's told apart
+-- (Every hand-in in the Apothecarium led to the Royal Quarter's entrance: the way to the floor above was shorter. 25 December 2026.)
+local PEOPLE = 12
+local function DownAt(R, x, y, rad)
+  local all = At(R, x, y, true, rad)
+  if not all then return nil end
+  local lo, hi
+  for k in pairs(all) do
+    local h = Height(Code(R, k))
+    lo, hi = lo and min(lo, h) or h, hi and max(hi, h) or h
+  end
+  if hi - lo < 3 then return all, lo end
+  local function Under(c) return Height(c) < R.under end
+  local g = Marked(R, x, y, 2, Under)
+  if g then return g, Height(Code(R, (next(g)))) end
+  local ci, cj = CellOf(R, x, y)
+  for r = 3, PEOPLE do
+    local best, bd
+    for i = ci - r, ci + r do
+      for j = cj - r, cj + r do
+        if max(abs(i - ci), abs(j - cj)) == r then
+          local fl = Floors(R, i, j)
+          for n = 1, fl and #fl or 0 do
+            if Stand(fl[n]) and Under(fl[n]) then
+              for k in pairs(all) do
+                local d = abs(Height(Code(R, k)) - Height(fl[n]))
+                if d < 3 and (not bd or d < bd) then best, bd = Height(Code(R, k)), d end
+              end
+            end
+          end
+        end
+      end
+    end
+    if best then
+      g = {}
+      for k in pairs(all) do if abs(Height(Code(R, k)) - best) < 3 then g[k] = true end end
+      return g, best
+    end
+  end
+  return all
 end
 
 -- each way on from a floor: fn(next key, cost in yards). Walls in the way (either side's) block it. walk: no elevators.
@@ -496,6 +568,16 @@ end
 -- stands on one. (Undercity has its own rule: its map says which side of the ground you're on.)
 local CITY = { [1453] = true, [1454] = true, [1455] = true }   -- Stormwind, Orgrimmar, Ironforge
 L.CITY = CITY
+-- The height you were at when you logged out or reloaded, if you're still on that spot
+local function Kept(inst, x, y)
+  local s = NS.cdb and NS.cdb.floorAt
+  if type(s) == "table" and s[1] == inst and abs(s[2] - x) < 6 and abs(s[3] - y) < 6 then return s[4] end
+end
+function L.Keep()
+  if not NS.cdb then return end
+  local c = cur and lastX and Code(cur.R, cur.k)
+  NS.cdb.floorAt = c and { lastInst, floor(lastX + 0.5), floor(lastY + 0.5), Height(c) } or nil
+end
 -- the city building at a spot: the one that takes up the most ground there, with a floor within a step
 local function CityAt(inst, x, y, rad)
   local best, size
@@ -559,12 +641,52 @@ function L.Track()
       local down = L.Down(R)
       local c = cur and cur.R == R and Code(R, cur.k)
       if down and not (c and Height(c) < R.under) then
-        local k = Pick(R, px, py, nil, nil, swimming, function(cc) return Height(cc) < R.under end)
+        local h0 = Kept(inst, px, py)
+        if not h0 then local _, h = DownAt(R, px, py, 1); h0 = h end
+        local k = Pick(R, px, py, h0, nil, swimming, function(cc) return Height(cc) < R.under end)
         cur = k and { R = R, k = k } or cur
       elseif not down and c and Height(c) < R.under then
         local k = Pick(R, px, py, nil, nil, swimming, function(cc) return Height(cc) >= R.under end)
         cur = k and { R = R, k = k } or nil
       end
+    end
+  end
+end
+
+-- Talking to someone: you're on their floor. The floor of whoever it is, when Sunstone knows where they stand; else, when everyone
+-- marked within 6 yards is on one floor, that one. If Sunstone thought you were on another, it knows better now.
+function L.Meet()
+  if UnitExists and not UnitExists("npc") then return end
+  if not lastX then return end
+  local guid = NS.GUID and NS.GUID("npc")
+  local id = type(guid) == "string" and tonumber(guid:match("^Creature%-%d+%-%d+%-%d+%-%d+%-(%d+)%-"))
+  local spot
+  for _, p in ipairs(id and NS.Engine and NS.Engine.Points and NS.Engine.Points("Npc", id) or NONE) do
+    local d = p.wx and p.inst == lastInst and (p.wx - lastX) ^ 2 + (p.wy - lastY) ^ 2
+    if d and d < 144 and (not spot or d < spot[3]) then spot = { p.wx, p.wy, d } end
+  end
+  for _, R in ipairs(RegionsAt(lastInst, lastX, lastY)) do
+    local down = R.ui ~= nil and L.Down(R)
+    if down or (cur and cur.R == R and not R.ui) then
+      local ci, cj = CellOf(R, lastX, lastY)
+      local lo, hi
+      for i = ci - 3, ci + 3 do
+        for j = cj - 3, cj + 3 do
+          local fl = Floors(R, i, j)
+          for n = 1, fl and #fl or 0 do
+            local h = Height(fl[n])
+            if Stand(fl[n]) and (not down or h < R.under) then lo, hi = lo and min(lo, h) or h, hi and max(hi, h) or h end
+          end
+        end
+      end
+      local g = spot and Marked(R, spot[1], spot[2], 1, function(cc) return not down or Height(cc) < R.under end)
+      if g then lo = Height(Code(R, (next(g)))); hi = lo end
+      local c = cur and cur.R == R and Code(R, cur.k)
+      if lo and hi - lo < 3 and not (c and abs(Height(c) - lo) < 4) then
+        local k = Nearest(R, lastX, lastY, lo, 3)
+        if k and abs(Height(Code(R, k)) - lo) < 3 then cur = { R = R, k = k } return true end
+      end
+      return
     end
   end
 end
@@ -623,32 +745,15 @@ local function GoalAt(inst, tx, ty, m)
   local list = RegionsAt(inst, tx, ty)
   for _, R in ipairs(list) do
     if R.ui and m == R.ui then
-      local g = At(R, tx, ty, true, 6)
+      local g = DownAt(R, tx, ty, 6)
       if g then return R, g end
       return R, nil, "the destination is off every floor in the ground data"
     end
   end
   -- someone or something stands on a building's floor there (not one at the ground by a way out): that floor
   for _, R in ipairs(list) do
-    local ci, cj = CellOf(R, tx, ty)
-    for r = 0, 2 do
-      local g, any = {}, false
-      for i = ci - r, ci + r do
-        for j = cj - r, cj + r do
-          if max(abs(i - ci), abs(j - cj)) == r then
-            local fl = Floors(R, i, j)
-            for n = 1, fl and #fl or 0 do
-              local c = fl[n]
-              if Stand(c) and not Door(c) and not (R.ui and Height(c) < R.under) then
-                g[Key(R, i, j, n)] = true
-                any = true
-              end
-            end
-          end
-        end
-      end
-      if any then return R, g end
-    end
+    local g = Marked(R, tx, ty, 2, function(c) return not Door(c) and not (R.ui and Height(c) < R.under) end)
+    if g then return R, g end
   end
   -- in a city that's all one building, a spot nobody is marked at (Forever's own people) is on its street
   if CITY[m] then
@@ -656,6 +761,15 @@ local function GoalAt(inst, tx, ty, m)
     local k = R and (Pick(R, tx, ty, nil, nil, false) or Nearest(R, tx, ty, 0, 2))
     if k then return R, { [k] = true } end
   end
+end
+
+-- the heights of the floors a destination is taken to be on (for tests and looking into things)
+function L.GoalHeights(inst, x, y, m)
+  local R, g = GoalAt(inst, x, y, m)
+  local out = {}
+  for k in pairs(g or {}) do out[#out + 1] = Height(Code(R, k)) end
+  table.sort(out)
+  return out
 end
 
 -- One building's part: from `src` floors (or, from outside at px, py, its ways in) to `goals` (or out to the ground toward
@@ -741,11 +855,23 @@ end
 
 -- Are you and the destination on the same level? (false: one is on a floor of a building, or down in the city, and the other
 -- isn't, or a floor apart, so standing right over it isn't being there)
+local STOREY = 8 -- yards: down in Undercity, a floor this far above or below is another storey (its steps are less)
+local same = {}  -- the last spot asked about there and its height (asked many times a second)
 function L.SameLevel(inst, px, py, tx, ty, m)
   for _, R in ipairs(RegionsAt(inst, px, py)) do
     if R.ui then
       for _, R2 in ipairs(RegionsAt(inst, tx, ty)) do
-        if R2 == R then return L.Down(R) == (m == R.ui) end
+        if R2 == R then
+          local down = L.Down(R)
+          if down ~= (m == R.ui) then return false end
+          local c = down and cur and cur.R == R and Code(R, cur.k)
+          if not c then return true end
+          if same.x ~= tx or same.y ~= ty then
+            local _, h = DownAt(R, tx, ty, 6)
+            same.x, same.y, same.h = tx, ty, h
+          end
+          return not same.h or abs(same.h - Height(c)) < STOREY
+        end
       end
     end
   end
@@ -845,4 +971,8 @@ end
 function L:Init()
   Regions()
   C_Timer.NewTicker(0.2, function() NS.Safe("floors", L.Track) end)
+  NS.On("PLAYER_LOGOUT", function() NS.Safe("floors", L.Keep) end)
+  for _, e in ipairs({ "GOSSIP_SHOW", "QUEST_GREETING", "QUEST_DETAIL", "QUEST_PROGRESS", "QUEST_COMPLETE", "MERCHANT_SHOW", "TRAINER_SHOW", "TAXIMAP_OPENED" }) do
+    NS.On(e, function() NS.Safe("floors", function() if L.Meet() and NS.Trail and NS.Trail.Refresh then NS.Trail.Refresh() end end) end)
+  end
 end

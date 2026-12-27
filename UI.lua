@@ -147,6 +147,12 @@ local function TalentRows()
     return TrainerSpells(rows)
   end
   rows[#rows + 1] = { t = "Plan: " .. (plan.name or "?"), d = plan.why }
+  if #st.offplan > 0 and NS.TalentWay() then
+    local names = {}
+    for _, w in ipairs(NS.Ways()) do names[#names + 1] = w[3] and (w[2] .. ": " .. w[3]:lower()) or w[2] end
+    rows[#rows + 1] = { t = "More than one build to choose from", d = table.concat(names, names[1] and names[1]:find(":") and ". " or " or ")
+      .. ". Points you've already spent stay spent until you unlearn them at your class trainer, for a fee." }
+  end
   rows[#rows + 1] = { h = st.unspent > 0 and string.format("%d point%s to spend", st.unspent, st.unspent == 1 and "" or "s")
                       or "All points spent" }
   for i, m in ipairs(st.missing) do
@@ -912,6 +918,27 @@ function W.Refresh()
         x = x + b:GetWidth() + 4
       end
     end
+    local way = NS.TalentWay() -- a goal with more than one build: which one
+    frame.wayLabel:SetShown(way ~= nil)
+    if way then
+      frame.wayLabel:ClearAllPoints()
+      frame.wayLabel:SetPoint("LEFT", x + 12, 0)
+      x = x + 12 + frame.wayWidth
+    end
+    local ways = NS.Ways()
+    for i, b in ipairs(frame.ways) do
+      local w = way and ways[i]
+      b.way, b.about = w and w[1], w
+      b:SetShown(w ~= nil)
+      if w then
+        b:SetText(w[2])
+        b:SetWidth(math.floor(#w[2] * 6 + 16))
+        b:SetActive(w[1] == way)
+        b:ClearAllPoints()
+        b:SetPoint("LEFT", x, 0)
+        x = x + b:GetWidth() + 4
+      end
+    end
   end
   if frame.profFind then frame.profFind:SetShown(tab == "prof" and NS.Professions.Mode()[1] == "find") end
   if tab == "prof" and NS.Professions then
@@ -1491,6 +1518,30 @@ local function Build()
     gx = gx + b:GetWidth() + 4
     frame.goals[key] = b
     frame.goalOrder[#frame.goalOrder + 1] = key
+  end
+  -- and, for a goal with more than one build: efficient or survivable, or which tree
+  frame.wayLabel = gbar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  frame.wayLabel:SetTextColor(unpack(C.dim))
+  frame.wayLabel:SetText("Build:")
+  local ww = frame.wayLabel.GetStringWidth and frame.wayLabel:GetStringWidth()
+  frame.wayWidth = ((type(ww) == "number" and ww > 0) and ww or 30) + 8
+  frame.ways = {}
+  for i = 1, 3 do
+    local b
+    b = NS.Button(gbar, "", 80, function() if b.way then NS.Safe("talents", NS.SetTalentWay, b.way) end end)
+    b:HookScript("OnEnter", function(self) -- what the build is for
+      local w = self.about
+      if not w then return end
+      GameTooltip:SetOwner(self, "ANCHOR_BOTTOMLEFT")
+      GameTooltip:AddLine(w[2], 1, 0.82, 0)
+      if w[3] then GameTooltip:AddLine(w[3] .. ".", 1, 1, 1, true) end
+      if w[4] then GameTooltip:AddLine(w[4], 0.72, 0.69, 0.62, true) end
+      GameTooltip:Show()
+    end)
+    b:HookScript("OnLeave", function() GameTooltip:Hide() end)
+    b:SetHeight(20)
+    b:Hide()
+    frame.ways[i] = b
   end
   -- Route: its buttons (the route has no window of its own)
   local rbar = FilterBar(-(BAND_H + 6))
