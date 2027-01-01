@@ -17,7 +17,7 @@ local UNKNOWN_TRIP, FAR_TRIP = 12, 60
 -- Data
 ---------------------------------------------------------------------------
 local KEYS = { "npcs", "names", "recipes", "prof", "trainers", "reagents", "vprice", "dungeons", "loot", "factions", "books",
-               "tiers", "rating", "weights", "rewards", "quests", "weapons", "spells", "hub", "favorPay", "crateSteps", "territory" }
+               "tiers", "rating", "weights", "rewards", "quests", "weapons", "spells", "hub", "favorPay", "crateSteps", "territory", "smelting", "specs", "specOf" }
 local data
 function E.Data()
   if data then return data end
@@ -170,8 +170,11 @@ function E.Duration(mins)
   return string.format("about %.1f h", mins / 60)
 end
 
-local function At(row, p) -- adds Map / Go to a row
-  if p then row.m, row.x, row.y = p.m, p.x, p.y end
+local function At(row, p) -- adds Map / Go to a row (hunt: a creature's spot, so Go marks all of its spots, Hunt.lua)
+  if p then
+    row.m, row.x, row.y = p.m, p.x, p.y
+    if p.npc and row.hunt == nil and E.Prey(p.npc) then row.hunt = p.npc end
+  end
   return row
 end
 E.At = At
@@ -226,6 +229,7 @@ function E.Points(kind, id) -- kind "Npc" or "Object": every known spawn
     local c = kind == "Npc" and NS.Community.Where(id) or kind == "Object" and List(NS.Community.Chest(id)).at
     for k = 1, #List(c), 3 do pts[#pts + 1] = E.Point(c[k], c[k + 1] / 100, c[k + 2] / 100) end
   end
+  if kind == "Npc" then for _, p in ipairs(pts) do p.npc = id end end
   local QD = NS.QuestDB
   if not (kind == "Npc" and QD and QD.FAIRE and QD.FAIRE[id]) then pointCache[key] = pts end -- (the faire moves each month)
   return pts
@@ -279,6 +283,15 @@ function E.Huntable(id) -- lowest level, highest level; nil when it isn't someth
   if id == 10919 or id == 11196 then return nil end -- (Shatterspear trolls: no experience since Blizzard's hotfix of 10 November 2026)
   if fac == nil and #E.Points("Npc", id) < 3 then return nil end -- props and one-offs Questie knows little about
   return lo, hi
+end
+
+-- something you'd go and kill: like Huntable, but elites, rares and bosses count too, and so does any spread of levels
+function E.Prey(id)
+  local lo, fac = Q("Npc", id, "minLevel"), Q("Npc", id, "factionID")
+  if type(lo) ~= "number" or lo < 1 or CRITTERS[fac or 0] then return false end
+  local flags, f = Q("Npc", id, "npcFlags"), Q("Npc", id, "friendlyToFaction")
+  if type(flags) == "number" and flags > 0 then return false end
+  return not (type(f) == "string" and f ~= "" and f:find(Side(), 1, true)) or NEUTRAL_BEASTS[fac or 0] == true
 end
 
 local RANK = { [1] = "elite", [2] = "rare elite", [3] = "boss", [4] = "rare" }
@@ -895,6 +908,43 @@ end
 
 -- who teaches a recipe: nearest trainer on your side, the fee, and the skill it needs
 local teachers
+-- Specializations (Data.lua's specs and specOf): the one a recipe needs (its facts and its spell), and whether you have it
+function E.Spec(r)
+  local D = E.Data()
+  local id = r and r.s and D.specOf[r.s]
+  if id and D.specs[id] then return D.specs[id], id end
+end
+function E.HasSpec(id)
+  for _, fn in ipairs({ IsPlayerSpell or false, IsSpellKnown or false }) do
+    if fn then
+      local ok, v = pcall(fn, id)
+      if ok and v == true then return true end
+    end
+  end
+  return false
+end
+function E.SpecTaken(id) -- the one you chose instead of this one, if any
+  local D = E.Data()
+  local s = D.specs[id]
+  for k, o in pairs(D.specs) do if s and k ~= id and o.p == s.p and o.of == s.of and E.HasSpec(k) then return o, k end end
+end
+function E.SpecOK(r) -- could you learn or use this recipe, as far as specializations go
+  local _, id = E.Spec(r)
+  return not id or E.HasSpec(id)
+end
+-- the nearest of a specialization's own trainers on your side
+function E.SpecTrainer(id)
+  local best
+  for _, n in ipairs(List(E.Data().specs[id] and E.Data().specs[id].t)) do
+    if E.Friendly(n) then
+      local p, mins = E.Nearest(E.Points("Npc", n))
+      mins = p and mins or 99
+      if not best or mins < best.mins then best = { id = n, name = E.NpcName(n), title = E.Data().specs[id].n .. " trainer", p = p, mins = mins } end
+    end
+  end
+  return best
+end
+
 function E.Teacher(prof, spell)
   local D = E.Data()
   if not teachers then
@@ -912,6 +962,8 @@ function E.Teacher(prof, spell)
   local who = teachers[prof .. spell]
   local fee = D.prof[prof] and D.prof[prof].fees and D.prof[prof].fees[spell]
   if not who then return nil, fee and fee[1] end
+  local own = D.specOf[spell]
+  if own then return E.SpecTrainer(own), fee and fee[1] end
   local best
   for _, t in ipairs(D.trainers[prof] or {}) do
     if who[t[1]] and (t[4] == "" or t[4]:find(Side(), 1, true)) then
@@ -984,7 +1036,7 @@ function E.Limited(item, npc)
       local n, s = l[k + 1], l[k + 2]
       local every = s >= 3600 and ((s % 3600 == 0 and string.format("%d hour", s / 3600) or string.format("%.1f hour", s / 3600)) .. (s == 3600 and "" or "s"))
         or string.format("%d minutes", math.floor(s / 60 + 0.5))
-      return string.format("Limited supply: %d at a time, another about every %s (Classic's timer; anyone can buy it first)", n, every)
+      return string.format("Limited supply: %d at a time, another about every %s (Classic's timer; anyone can buy it first). Sold out, it may be missing from the list until the next one", n, every)
     end
   end
 end
@@ -1086,7 +1138,8 @@ function E.RecipeSources(r)
       fee = fee or (r.tr and r.tr > 1 and r.tr)
       if fee and fee > 0 then d = (d and (d .. ". ") or "") .. "About " .. NS.Money(fee) end
       if near then d = (d and (d .. "\n") or "") .. "Nearest: " .. near.name .. (near.p and (", " .. PlaceText(near.p)) or "") end
-      out[1] = { mins = near and near.mins + 1 or 15, label = "Taught by " .. r.prof .. " trainers", place = near and near.p, d = d }
+      local spec = E.Spec(r)
+      out[1] = { mins = near and near.mins + 1 or 15, label = "Taught by " .. (spec and spec.n or r.prof) .. " trainers", place = near and near.p, d = d }
     end
     return out
   end
@@ -1156,6 +1209,15 @@ function E.RecipeSources(r)
   return out
 end
 
+-- the quests that give an item
+local function RewardQuests(id)
+  local quests, seen = {}, {}
+  for _, qid in pairs(List(Q("Item", id, "questRewards"))) do if type(qid) == "number" and not seen[qid] then seen[qid] = true; quests[#quests + 1] = qid end end
+  local rw = E.Data().rewards[id]
+  if rw then for k = 2, #rw do if not seen[rw[k]] then seen[rw[k]] = true; quests[#quests + 1] = rw[k] end end end
+  return quests
+end
+
 -- Every way to get an item, quickest first: { kind, label, d, place, mins, ok (you can do it now), req }
 local srcCache = {}
 function E.ForgetSources() srcCache = {} end
@@ -1165,10 +1227,7 @@ function E.Sources(id)
   Index()
   local D, out, level = E.Data(), {}, UnitLevel("player")
   -- quests
-  local quests, seen = {}, {}
-  for _, qid in pairs(List(Q("Item", id, "questRewards"))) do if type(qid) == "number" and not seen[qid] then seen[qid] = true; quests[#quests + 1] = qid end end
-  local rw = D.rewards[id]
-  if rw then for k = 2, #rw do if not seen[rw[k]] then seen[rw[k]] = true; quests[#quests + 1] = rw[k] end end end
+  local quests = RewardQuests(id)
   for k = 1, math.min(#quests, 8) do
     E.Yield()
     local r = E.QuestRoute(quests[k])
@@ -1201,7 +1260,9 @@ function E.Sources(id)
     local rank = E.Skill(r.prof)
     local need = r.k or 1
     local s = { kind = "craft", recipe = r, label = string.format("Craft it: %s %d", r.prof, need), req = 0, untimed = true }
-    if rank and rank >= need then
+    if rank and not E.SpecOK(r) and not (NS.Professions and NS.Professions.Known and NS.Professions.Known(r)) then
+      s.ok, s.mins, s.d = false, 200, string.format("It takes a specialization you don't have (%s). Someone who has it can make it for you.", E.Spec(r).n)
+    elseif rank and rank >= need then
       s.ok, s.mins, s.d = true, 20, string.format("You have %s %d.", r.prof, rank)
       if r.ri then s.mins = s.mins + math.min(E.RecipeSources(r)[1].mins, 240) end
     elseif rank then
@@ -1270,8 +1331,18 @@ function E.Sources(id)
       end
     end
   end
+  -- what players on Forever report (CollectData's said): its own items, which no table has
+  local said = List(type(_G.SunstoneCollect) == "table" and List(_G.SunstoneCollect.said)[id])
+  for k = 1, #said, 2 do
+    local p, mins = E.Nearest(E.Points("Npc", said[k]))
+    local e
+    for _, o in ipairs(list) do if o.id == said[k] then e = o end end
+    if p and not e then e = { id = said[k], p = p, mins = mins }; list[#list + 1] = e; n = n + 1 end
+    if e then e.said = said[k + 1] end
+  end
   for _, e in ipairs(list) do
     if NS.Farm then e.chance, e.from = NS.Farm.Chance(id, e.id) end
+    if not e.chance and e.said then e.chance, e.from = e.said, "what players on Forever reported" end
     local secs = e.chance and NS.Farm.KillTime(e.id)
     e.cost = e.mins + (e.chance and math.min(400, (secs or 60) / 60 / math.max(e.chance, 0.001)) or 40 + (n <= 3 and 60 or 0))
       + ((Q("Npc", e.id, "minLevel") or 0) > level + 3 and 120 or 0)
@@ -1420,7 +1491,27 @@ function E.ItemRows(id)
   local rows, src = {}, E.Sources(id)
   local have = E.Have(id)
   if have > 0 then rows[#rows + 1] = { t = string.format("You have %d", have) } end
-  if #src == 0 then
+  -- the quests this character can't get it from (any more): finished ones, and the other side's
+  local past, live = {}, {}
+  for _, s in ipairs(src) do if s.qid then live[s.qid] = true end end
+  for _, qid in ipairs(RewardQuests(id)) do
+    if not live[qid] and #past < 6 then
+      local done = E.Done(qid)
+      local other = not done and OtherSideMask(Q("Quest", qid, "requiredRaces"))
+      if done or other then
+        local p, who = E.QuestStart(qid)
+        local from = (p or who) and ("From " .. (who or "?") .. (p and (", " .. PlaceText(p)) or "") .. "\n") or ""
+        past[#past + 1] = { t = "Quest: " .. E.QuestName(qid), dim = true, page = NS.QuestFind and function() return NS.QuestFind.Page(qid) end or nil,
+                            d = from .. (done and "This character has finished it, and it can only be done once on each." or
+                                         ((UnitFactionGroup("player") == "Alliance" and "Horde" or "Alliance") .. " only.")) }
+      end
+    end
+  end
+  local use = NS.Places and NS.Places.USES and NS.Places.USES[id]
+  if #src == 0 and #past == 0 and use then
+    rows[#rows + 1] = { h = "How to get it" }
+    rows[#rows + 1] = { t = use.from }
+  elseif #src == 0 and #past == 0 then
     rows[#rows + 1] = { t = "No source known yet",
                         d = "Sunstone adds it once you (or a friend whose numbers you import) loot it, or open a vendor that sells it." }
   end
@@ -1447,6 +1538,10 @@ function E.ItemRows(id)
         end
       end
     end
+  end
+  if #past > 0 then
+    if not done.Quests then rows[#rows + 1] = { h = "Quests" } end
+    for _, row in ipairs(past) do rows[#rows + 1] = row end
   end
   -- a recipe item: what it teaches you to make
   local tr = E.Taught(id)

@@ -247,7 +247,7 @@ local function QuestRows()
     if v.up then bits[#bits + 1] = string.format("upgrade: %s (+%.1f)", v.up.name or "?", v.up.gain or 0) end
     if NS.XPRun and NS.XPRun.Dropping then
       local drop, wait = NS.XPRun.Dropping(q.id)
-      if drop or wait then bits[#bits + 1] = drop and "not worth the room (XP & Route)" or "slow for what it pays: it can wait" end
+      if drop or wait then bits[#bits + 1] = drop and (NS.XPRun.Guided() and "no use to your plan any more: XP & Route can abandon it" or "not worth the room (XP & Route)") or "slow for what it pays: it can wait" end
     end
     local qid, off = q.id, R.Excluded and R.Excluded(q.id)
     rows[#rows + 1] = { t = (q.title or "?") .. (q.level and ("  (" .. q.level .. ")") or ""), d = table.concat(bits, "  ·  "),
@@ -281,6 +281,8 @@ local function RouteRows()
                         act = function() NS.Party.SetOn(false) end,
                         d = "Quests are off while the arrow and the map line lead you to your party (Party tab). Off brings them back." }
   end
+  local hunt = NS.Hunt and NS.Hunt.Row() -- (a creature you're farming, marked on the map)
+  if hunt then rows[#rows + 1] = hunt end
   if not (R and NS.cdb.route.enabled) then
     rows[#rows + 1] = { t = "The quest route is off", key = "routeoff", still = true,
                 d = "Route on (above) works out the quickest order through your quests, handing finished ones in on the "
@@ -418,8 +420,15 @@ end
 
 function W.Go(row)
   if not row or not row.m then return end
+  -- a creature: every spot it's known at is marked too, and the same button takes the marks off (Hunt.lua)
+  local H, best = NS.Hunt, nil
+  if H and row.hunt then
+    if H.Is(row.hunt, row.near) then H.Stop() return end
+    best = H.Start(row.hunt, row.near)
+  end
   if NS.MapView then NS.MapView.trip = nil end
-  NS.Arrow.Go(row.m, row.x, row.y, type(row.go) == "string" and row.go or row.t)
+  local p = best or row
+  NS.Arrow.Go(p.m, p.x, p.y, best and NS.Engine.NpcName(row.hunt) or type(row.go) == "string" and row.go or row.t, H and H.Is(row.hunt, row.near))
 end
 
 function W.AddSet(tab)
@@ -562,6 +571,16 @@ local function Row(list, i)
   end)
   r.map:HookScript("OnLeave", function() GameTooltip:Hide() end)
   r.go = NS.Button(r, "Go", 34, function() W.Go(r.data) end)
+  r.go:HookScript("OnEnter", function(self)
+    local d, H = r.data, NS.Hunt
+    if not (H and d and d.hunt and H.On()) then return end
+    local on = H.Is(d.hunt, d.near)
+    GameTooltip:SetOwner(self, "ANCHOR_TOP")
+    GameTooltip:AddLine(on and "Done farming" or "The arrow, and every known spot", C.accent[1], C.accent[2], C.accent[3])
+    GameTooltip:AddLine(on and "Takes the pink marks off your maps." or "Marks everywhere it's known to be with a pink crosshair, on the map and the minimap. The same button takes them off.", C.dim[1], C.dim[2], C.dim[3], true)
+    GameTooltip:Show()
+  end)
+  r.go:HookScript("OnLeave", function() GameTooltip:Hide() end)
   r.go:SetPoint("TOPRIGHT", -7, -7)
   r.map:SetPoint("RIGHT", r.go, "LEFT", -5, 0)
   -- a row's own action, when it has one ("Only this" on a quest, "All quests" on the focus row)
@@ -628,6 +647,9 @@ function Layout(list, rows)
       -- the list on the left is for picking: Map / Go and the full text are on the right
       local hasPos = (not main) and data.m ~= nil
       r.map:SetShown(hasPos); r.go:SetShown(hasPos)
+      local hunted = hasPos and NS.Hunt and NS.Hunt.Is(data.hunt, data.near) or false
+      r.go:SetText(hunted and "Stop" or "Go")
+      r.go:SetActive(hunted)
       local opens = (main and not data.act and not data.still) or (not main and (data.i ~= nil or data.page ~= nil))
       r.more:SetShown(opens and not hasPos)
       local right = hasPos and -90 or (opens and -20 or -10)

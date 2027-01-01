@@ -487,7 +487,7 @@ local function NewPin()
     if d.stop then
       if NS.MapView then NS.MapView.trip = nil end
     end
-    NS.Arrow.Go(d.m, d.x, d.y, d.t)
+    NS.Arrow.Go(d.m, d.x, d.y, d.t, d.src and d.src.hunt)
     NS.Print("arrow set to " .. (d.t or "there") .. ".")
   end)
   -- the wheel and dragging go through pins to the map
@@ -581,6 +581,11 @@ local function Pins()
     local u, v = At.Spot(d.m, d.x, d.y)
     for _, s in ipairs(at) do if u and abs(s[1] - u) < 0.0006 and abs(s[2] - v) < 0.0009 then u = nil end end
     Put({ t = d.t, lines = d.lines, m = d.m, x = d.x, y = d.y }, u, v, min(18, d.size), d.c or YELLOW, NS.MEDIA .. "pin_" .. d.glyph .. ".png", nil, 6)
+  end
+  -- a creature you're farming: all its spots (Hunt.lua)
+  for _, d in ipairs(List(NS.Hunt and NS.Hunt.items)) do
+    local u, v = At.Spot(d.m, d.x / 100, d.y / 100)
+    Put({ t = d.t, lines = d.lines, m = d.m, x = d.x / 100, y = d.y / 100, src = d }, u, v, d.size + 1, d.color, d.tex, nil, 0)
   end
   -- your stars (right-click takes one away)
   for _, k in ipairs(List(NS.cdb.markers)) do

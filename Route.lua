@@ -1001,8 +1001,8 @@ local function Work(o, e, qid, idx)
     if type(npcs) ~= "table" or #npcs == 0 then return math.min(MAXWORK, n * PICK) end
     npc = npcs[1]
     chance = CHANCE
-    if Fm and Fm.Chance then
-      local ok, p = pcall(Fm.Chance, e.ids[1], npc)
+    if Fm and Fm.PerKill then -- (how many a corpse gives: some come two or three at a time)
+      local ok, p = pcall(Fm.PerKill, e.ids[1], npc)
       if ok and type(p) == "number" and p > 0.02 then chance = p end
     end
   end
@@ -1010,7 +1010,7 @@ local function Work(o, e, qid, idx)
     local ok, t = pcall(Fm.KillTime, npc)
     if ok and type(t) == "number" then kill = t end
   end
-  local secs = Timed(math.min(MAXWORK, n / chance * kill), n, qid, idx, o.type)
+  local secs = Timed(math.min(MAXWORK, math.max(1, n / chance) * kill), n, qid, idx, o.type)
   return secs, secs / kill
 end
 
@@ -1149,17 +1149,18 @@ end
 
 -- A quest that isn't in the log yet, whole: pick it up, do it, hand it in (each after the one before). false = not all of its places are known
 -- here (what is known is still added, down to just picking it up).
-local function FoeLevel(e) -- the level of the weakest creature that will do for it (nil: nothing to fight, or nobody knows)
+function R.FoeLevel(e) -- the level of the weakest creature that will do for it, and of all that will on average (nil: nothing to fight, or nobody knows)
   local ids = e and (e.kind == "npc" and not e.deed and e.ids or e.kind == "item" and type(IDB.Get(e.ids[1], "objectDrops")) ~= "table" and IDB.Get(e.ids[1], "npcDrops")) or nil
-  local best
+  local best, sum, n = nil, 0, 0
   for k = 1, type(ids) == "table" and math.min(#ids, 30) or 0 do
     local lo, hi = NDB.Get(ids[k], "minLevel"), NDB.Get(ids[k], "maxLevel")
     if type(lo) == "number" and lo > 0 then
       local mid = (lo + (type(hi) == "number" and hi >= lo and hi - lo <= 6 and hi or lo)) / 2
       if not best or mid < best then best = mid end
+      sum, n = sum + mid, n + 1
     end
   end
-  return best
+  return best, n > 0 and sum / n or nil
 end
 local function Wanted(qid) -- how many of each thing it wants: own data (Questie doesn't say)
   local out = { npc = {}, object = {}, item = {} }
@@ -1220,8 +1221,10 @@ function R.QuestNodes(qid, here, nodes, elsewhere, unknown, free)
       return
     end
     local work, n = Work(o, e)
+    local foe, ml
+    if n then foe, ml = R.FoeLevel(e) end
     nodes[#nodes + 1] = { kind = "obj", quest = q, label = label, cands = cands, key = qid .. ":" .. key, deps = { first }, work = work,
-                          kills = kills and n or nil, foe = n and FoeLevel(e) or nil, ql = q.level > 0 and q.level or nil }
+                          kills = kills and n or nil, foe = foe, ml = ml, ql = q.level > 0 and q.level or nil }
     deps[#deps + 1] = #nodes
   end
   local seen = {}
@@ -1336,7 +1339,7 @@ function R.BuildNodes(here)
             elseif #cands > 0 then
               local work, kills = Work(o, matched[idx], q.id, idx)
               nodes[#nodes + 1] = { kind = "obj", quest = q, label = label, cands = cands, key = key, deps = {},
-                                    work = work, kills = kills, ql = (tonumber(q.level) or 0) > 0 and q.level or nil }
+                                    work = work, kills = kills, ml = kills and matched[idx] and select(2, R.FoeLevel(matched[idx])) or nil, ql = (tonumber(q.level) or 0) > 0 and q.level or nil }
               objNodes[#objNodes + 1] = #nodes
             else
               blocked = true

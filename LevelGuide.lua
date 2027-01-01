@@ -354,7 +354,7 @@ local function PlayNow(st, c)
       left = left + 1
       local f = Lv.Facts()[id]
       if f then
-        st.xp = st.xp + E.AdjustedXP(f.lvl, f.xp, st.L) + f.kills * E.KillXP(st.L, f.lvl)
+        st.xp = st.xp + E.AdjustedXP(f.lvl, f.xp, st.L) + f.kills * E.KillXP(st.L, f.ml or f.lvl)
         if f.F[1] then st.pos = f.F[1] end
       end
       st.done[id], st.inlog[id] = true, nil
@@ -971,6 +971,58 @@ function Lg.Advice(id)
   return false, "slower than your step"
 end
 
+-- The quests in your log the plan has no more use for, and why (the user, 1 January 2027: a few dungeon runs off the plan and the log is full of
+-- quests you've outgrown). -> why, what kind, and true when it's only worth a mention (it stays unless you say so); nil: it has its place.
+Lg.FARBELOW = 6 -- levels below you: from there a quest pays less and less of its XP (five below it still pays all of it)
+local function OnPlan(c, id)
+  if Has(c.ids, id) or Has(c.along, id) or Has(c.dq, id) or Has(c.extra, id) then return true end
+  for _, s in ipairs(plan and plan.steps or {}) do if Has(s.ids, id) or Has(s.along, id) or Has(s.dq, id) then return true end end
+  return false
+end
+function Lg.Outlived(id, q)
+  local c, L = Lg.Now(), Level()
+  if not c or not plan or List(Cfg().free)[id] or OnPlan(c, id) then return nil end
+  local f, dun = Lv.Info(id), Lv.forDungeon[id]
+  local base, lvl = E.QuestXP(id)
+  lvl = f and f.lvl or tonumber(lvl) or tonumber(q.level) or 0
+  local below, xp = L - lvl, base and E.AdjustedXP(lvl, base, L)
+  local pays = xp and "it pays " .. Comma(xp) .. " XP now" or nil
+  if dun then
+    local d = NS.Dungeons and NS.Dungeons.Get(dun[1])
+    if not d or DungeonAhead(dun[1]) or L <= (d.hi or 60) then return nil end
+    return string.format("For %s (levels %d to %d), which you've outgrown%s.", dun[1], d.lo or 0, d.hi or 0, pays and ": " .. pays or ""), "low"
+  end
+  if lvl <= 0 then return nil end
+  if below >= Lg.FARBELOW then
+    local none = f and f.kills > 0 and E.KillXP(L, floor(f.ml or lvl)) == 0
+    return string.format("%d levels below you%s%s, and your plan never comes back to it.", below, pays and ": " .. pays or "", none and ", with nothing for the kills" or ""), "low"
+  end
+  if not f then return nil end
+  if f.elite and not f.cls then return lvl >= L - 2 and "Elite, and not on your plan: it needs a group, or a few more levels." or nil, "group", true end
+  if f.lvl > L + Lv.K.over or not Lv.Fits(f, L, Lg.Reach()) then return nil end -- (too hard for now: it waits for you to grow into it)
+  if (c.kind == "quests" or c.kind == "grind") and Lg.Pays(id) then return nil end
+  if f.slog then return string.format("Slow for what it pays: about %d kills for %s XP, and it's not on your plan.", floor(f.kills + 0.5), Comma(xp or 0)), "slow", below < 3 or nil end
+  local s, why = Lg.Later(id, f)
+  if s or s == nil or not why then return nil end
+  if why:find("^out of your way") then
+    return string.format("Your plan doesn't come near it (%s) in the next levels%s.", Lg.Where(f), pays and ": " .. pays or ""), "far", true
+  end
+  return string.format("Slow for what it pays, even when your plan comes by%s.", pays and ": " .. pays or ""), "slow", below < 3 or nil
+end
+-- What you'd lose with it beyond its XP: where the quests after it lead. -> what, or nil
+function Lg.LeadsTo(id)
+  local camp, nxt = List(_G.SunstoneCamp), id
+  for _ = 1, 8 do
+    nxt = tonumber(E.Q("Quest", nxt, "nextQuestInChain")) or 0
+    if nxt <= 0 or nxt == id or E.Done(nxt) then return nil end
+    if camp.bag and (nxt == camp.bag.last) then return camp.bag.name or "the Cozy Sleeping Bag" end
+    local f = Lv.Info(nxt)
+    if f and f.cls then return E.QuestName(nxt) .. ", a quest for your class" end
+    local w = X.Worth(nxt, 0)
+    if w.up then return w.up.name or "an upgrade" end
+  end
+end
+
 -- A step made before with a quest that's now clearly too much for you (more than a level over what you can take on)?
 local function TooHard(c)
   local reach = Lg.Reach()
@@ -1044,6 +1096,7 @@ function Lg.Off() local cfg = Cfg() cfg.follow, cfg.now, cfg.held, cfg.free, cfg
 function Lg.Follow(on)
   local cfg = Cfg()
   cfg.follow = on and true or false
+  X.judged = nil -- (the quests to abandon go by the plan, or by the run)
   cfg.now, cfg.held, cfg.free, cfg.passed, cfg.noGrind, cfg.noTrain, cfg.coming = nil, {}, nil, nil, nil, nil, nil
   if on then
     if not X.On() then X.SetOn(true) end
@@ -1287,6 +1340,8 @@ function Lg.Page()
     rows[#rows + 1] = { h = "Now" }
     rows[#rows + 1] = { t = Title(now), d = Bits(now), tex = Icon(now), hot = true, still = true, page = function() return StepPage({ now }) end, actLabel = "Skip", act = Lg.Skip }
     StepRows(rows, now)
+    local drop = X.DropRow() -- what's in your log that the plan has no more use for
+    if drop then rows[#rows + 1] = drop end
     local reach, less = Lg.Reach(), Lg.Easier()
     local top = L + (reach or 3)
     rows[#rows + 1] = { t = "Enemies up to level " .. top, key = "lgreach", tex = I .. "Ability_Creature_Cursed_02", still = true, dim = less == 0 or nil,
@@ -1403,7 +1458,7 @@ function Lg:Init()
   end)
   NS.On("QUEST_TURNED_IN", function() Lg.Broke() Soon(4) end)
   NS.On("QUEST_REMOVED", function() Soon(5) end)
-  NS.On("PLAYER_LEVEL_UP", function() Soon(6) end)
+  NS.On("PLAYER_LEVEL_UP", function() Soon(6) C_Timer.After(90, function() NS.Safe("quests to abandon", X.TellDrops) end) end)
   local craft = false
   NS.On("TRAINER_SHOW", function() craft = IsTradeskillTrainer ~= nil and IsTradeskillTrainer() == true end) -- (a cooking trainer doesn't end the step)
   NS.On("TRAINER_CLOSED", function()

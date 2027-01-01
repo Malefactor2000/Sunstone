@@ -97,6 +97,8 @@ local function Bound(data, link)
   return false
 end
 
+Ti.Bound = Bound
+
 local function Add(tip, link, data)
   if not Ti.On("gear") or type(link) ~= "string" then return end
   local now = GetTime()
@@ -199,17 +201,24 @@ end
 ---------------------------------------------------------------------------
 -- Where the tooltip and the bags open. The game puts both at the bottom right of the screen, which isn't always a place you
 -- can see (asked for 13 December 2026, so OneForAll can be switched off). The tooltip can follow the mouse or sit where you
--- put it; the bags can open where you put them. "/sun place" shows a box for each to drag. Only windows move: nothing here
--- acts for you.
+-- put it; the bags open where you last dragged them. "/sun place" shows a box for each to drag instead. Nothing moves until you
+-- say so: the tooltip's place is asked once (and not at all while another addon places it), the bags stay until you drag them,
+-- and what another addon moves is left to it. Only windows move: nothing here acts for you.
 ---------------------------------------------------------------------------
 do
-local SIDES = { -- the tooltip's corner at the mouse, and how far off it (below: clear of the pointer)
-  { key = "aboveleft", label = "Above, left", pt = "BOTTOMRIGHT", x = -4, y = 8 },
-  { key = "above", label = "Above", pt = "BOTTOM", x = 0, y = 12 },
-  { key = "aboveright", label = "Above, right", pt = "BOTTOMLEFT", x = 4, y = 8 },
-  { key = "belowright", label = "Below, right", pt = "TOPLEFT", x = 20, y = -22 },
-  { key = "belowleft", label = "Below, left", pt = "TOPRIGHT", x = -4, y = -22 },
+local SIDES = { -- where the tooltip sits at the mouse: above or below the pointer, and to which side of it
+  { key = "belowright", label = "Below, right", v = "below", h = "right" },
+  { key = "belowleft", label = "Below, left", v = "below", h = "left" },
+  { key = "aboveleft", label = "Above, left", v = "above", h = "left" },
+  { key = "above", label = "Above", v = "above", h = "mid" },
+  { key = "aboveright", label = "Above, right", v = "above", h = "right" },
 }
+-- the tooltip's corner for that, and how far off the pointer (below: clear of the arrow) -> point, x, y
+local function Beside(v, h)
+  local below = v == "below"
+  return (below and "TOP" or "BOTTOM") .. (h == "right" and "LEFT" or h == "left" and "RIGHT" or ""),
+         h == "right" and (below and 20 or 4) or h == "left" and -4 or 0, below and -22 or h == "mid" and 12 or 8
+end
 local TIP_MODES = { "usual", "mouse", "spot" }
 local LABEL = { usual = "Usual place", mouse = "At the mouse", spot = "Where I put it" }
 
@@ -219,9 +228,17 @@ local function Spots()
   local s = d.spots
   if type(s.tip) ~= "table" then s.tip = {} end
   if type(s.bags) ~= "table" then s.bags = {} end
+  -- before 2.9.7 "at the mouse" with no side picked meant above left: it stays there for whoever chose it
+  if not s.v then
+    if s.tip.mode == "mouse" and not s.tip.side then s.tip.side = "aboveleft" end
+    s.v = 2
+  end
   return s
 end
 Ti.Spots = Spots
+local function TipMode() return Spots().tip.mode or "usual" end
+Ti.TipMode = TipMode
+local function Known(v) return type(v) == "number" and not (issecretvalue and issecretvalue(v)) end
 local function Side()
   local k = Spots().tip.side
   for _, s in ipairs(SIDES) do if s.key == k then return s end end
@@ -253,25 +270,78 @@ local function AtMouse(tt)
   local x, y = GetCursorPosition()
   local sc = tt:GetEffectiveScale()
   if not (x and y and sc and sc > 0) then return end
+  x, y = x / sc, y / sc
   local s = Side()
+  local v, h = s.v, s.h
+  local w, t = tt:GetWidth(), tt:GetHeight()
+  if Known(w) and Known(t) then -- no room on that side of the pointer (your action bars, the screen's edge): the other side of it
+    local ui = UIParent:GetEffectiveScale() / sc
+    local W, H = UIParent:GetWidth() * ui, UIParent:GetHeight() * ui
+    if h == "right" and x + 20 + w > W then h = "left" elseif h == "left" and x - 4 - w < 0 then h = "right" end
+    if v == "below" and y - 22 - t < 0 then v = "above" elseif v == "above" and y + 12 + t > H then v = "below" end
+  end
+  local pt, dx, dy = Beside(v, h)
   tt:ClearAllPoints()
-  tt:SetPoint(s.pt, UIParent, "BOTTOMLEFT", x / sc + s.x, y / sc + s.y)
+  tt:SetPoint(pt, UIParent, "BOTTOMLEFT", x + dx, y + dy)
+end
+-- Nobody has said where the tooltip should show: asked once, when it has just come up at the game's own place. Another addon that
+-- places it (OneForAll and others can) is left to it, and there's nothing to ask.
+local others = {} -- what another addon was last seen placing: tip, bags
+Ti.others = others
+local looking, asked
+function Ti.AskTip()
+  if asked or not (StaticPopupDialogs and StaticPopup_Show) then return end
+  asked = true -- (once a session at most, if it goes away without an answer)
+  StaticPopupDialogs.SUNSTONE_TIP = StaticPopupDialogs.SUNSTONE_TIP or {
+    text = "Sunstone can show tooltips right by your pointer instead of in the corner of the screen.\n\nYou can change it any time: /sun, Settings, Tooltip and bags.",
+    button1 = "By my pointer", button2 = "Leave them",
+    OnAccept = function() Spots().tip.mode = "mouse" end,
+    OnCancel = function(_, _, why) if why == nil or why == "clicked" then Spots().tip.mode = "usual" end end,
+    timeout = 0, whileDead = true, hideOnEscape = true, preferredIndex = 3,
+  }
+  StaticPopup_Show("SUNSTONE_TIP")
+end
+local function Undecided(tt)
+  if looking then return end
+  looking = true
+  C_Timer.After(0, function() -- (after every addon has had its turn at placing it)
+    looking = nil
+    if Spots().tip.mode or not tt:IsShown() or InCombatLockdown and InCombatLockdown() then return end
+    local _, rel = tt:GetPoint(1)
+    if not rel then return end
+    if rel == GameTooltipDefaultContainer or rel == SharedTooltipDefaultContainer then
+      others.tip = nil
+      NS.Safe("tooltip place", Ti.AskTip)
+    else
+      others.tip = true
+    end
+  end)
 end
 function Ti.OnDefaultAnchor(tt)
   following = nil
   if tt ~= GameTooltip then return end
-  local t = Spots().tip
-  if t.mode == "mouse" then
+  local t, mode = Spots().tip, TipMode()
+  if not t.mode then Undecided(tt) return end
+  if mode == "mouse" then
+    -- in a fight it keeps out of the way, at its usual place, unless you want it at the mouse then too
+    if not t.fight and InCombatLockdown and InCombatLockdown() then return end
     following = true
     AtMouse(tt)
-  elseif t.mode == "spot" and t.l then
+  elseif mode == "spot" and t.l then
     PutAt(tt, t)
   end
 end
 
 -- The bags: the game lays them out (UpdateContainerFrameAnchors) each time one opens; then they go where you put them. One
 -- window for all bags (the Combined Backpack) goes there whole; separate bags move as far as the backpack did, so they keep
--- their columns.
+-- their columns. Drag any of them by its title bar or an empty part (further down).
+local drag -- the bag window being dragged: { f =, pts = its places before, r = where it was, main = where the first bag was }
+local function LetGo(f)
+  drag = nil
+  f:StopMovingOrSizing()
+  f:SetClampedToScreen(false)
+  if f.SetUserPlaced then f:SetUserPlaced(false) end -- (the game shouldn't save a place of its own for it)
+end
 local function BagFrames()
   local out = {}
   local c = ContainerFrameCombinedBags
@@ -283,20 +353,73 @@ local function BagFrames()
   return out
 end
 local function Locked(f) return InCombatLockdown and InCombatLockdown() and f.IsProtected and f:IsProtected() end
-function Ti.PlaceBags()
-  local b = Spots().bags
-  if b.mode ~= "spot" or not b.l then return end
-  local list = BagFrames()
+-- the bag the others hang from (the first not hung on another bag), and what it hangs on
+local function MainBag(list)
   local isBag = {}
   for _, f in ipairs(list) do isBag[f] = true end
-  local main, base -- the bag the others hang from (the first not hung on another bag), and what it hangs on
   for _, f in ipairs(list) do
     local _, rel = f:GetPoint(1)
-    if rel and not isBag[rel] then main, base = f, rel break end
+    if rel and not isBag[rel] then return f, rel end
   end
+end
+-- where a window is, in the screen's (UIParent's) units
+local function RectOf(f)
+  local l, b, w, h = f:GetLeft(), f:GetBottom(), f:GetWidth(), f:GetHeight()
+  if not (Known(l) and Known(b) and Known(w) and Known(h)) then return nil end
+  local k = f:GetEffectiveScale() / UIParent:GetEffectiveScale()
+  return { l = l * k, b = b * k, w = w * k, h = h * k }
+end
+-- OneForAll moves this window itself (it marks the ones it does): Sunstone leaves it to it and only remembers the spot, so the
+-- bags stay put when OneForAll goes
+local function Theirs(f)
+  if not (f.ofaMovable and C_AddOns and C_AddOns.IsAddOnLoaded and C_AddOns.IsAddOnLoaded("OneForAll")) then return false end
+  local o = type(OneForAllDB) == "table" and OneForAllDB.qol
+  return not (type(o) == "table" and o.moveWindows == false) -- (its "Move Blizzard windows" is off: it doesn't, then)
+end
+local function Learn(f)
+  local b = Spots().bags
+  if b.mode == "usual" or not f:IsShown() then return end
+  local pt, _, rp = f:GetPoint(1)
+  if not pt or pt == "BOTTOMRIGHT" and rp == "BOTTOMRIGHT" then return end -- (still at the game's place)
+  local r = RectOf(f)
+  if r then b.mode, b.l, b.b, b.w, b.h = "spot", r.l, r.b, r.w, r.h end
+end
+Ti.LearnBags = Learn
+-- another addon puts the bags back somewhere else right after Sunstone placed them: it has them, and Sunstone stands aside until
+-- the next login instead of pulling against it
+function Ti.Watch(f)
+  local pt, _, _, x, y = f:GetPoint(1)
+  if not (pt and Known(x) and Known(y)) then return end
+  C_Timer.After(0, function()
+    if drag or others.held or not f:IsShown() or Spots().bags.mode ~= "spot" then return end
+    local pt2, _, _, x2, y2 = f:GetPoint(1)
+    if not (pt2 and Known(x2) and Known(y2)) or pt2 == pt and math.abs(x2 - x) < 2 and math.abs(y2 - y) < 2 then
+      others.moved = nil
+      return
+    end
+    others.moved = (others.moved or 0) + 1
+    if others.moved < 3 then return end -- (three times over: not a one-off)
+    others.held, others.bags = true, true
+    for _, g in pairs(Ti.grips) do if type(g) == "table" then g:Hide() end end
+  end)
+end
+function Ti.PlaceBags()
+  if drag then LetGo(drag.f) end -- (the game laid the bags out again while you were dragging one)
+  local b = Spots().bags
+  local list = BagFrames()
+  others.bags = list[1] and Theirs(list[1]) or others.held or nil
+  if others.held then return end
+  if list[1] and Theirs(list[1]) then
+    local f = list[1]
+    C_Timer.After(0.1, function() NS.Safe("bags", Learn, f) end)
+    return
+  end
+  if b.mode ~= "spot" or not b.l then return end
+  local main, base = MainBag(list)
   if not main or Locked(main) then return end
   local r0, b0 = main:GetRight(), main:GetBottom()
   PutAt(main, b)
+  Ti.Watch(main)
   local r1, b1 = main:GetRight(), main:GetBottom()
   if not (r0 and b0 and r1 and b1) or (r1 == r0 and b1 == b0) then return end
   -- the rest of its stack (placed on the same thing) moves as far; bags hung on another bag follow it, and ones the game puts
@@ -318,6 +441,67 @@ function Ti.PlaceBags()
       end
     end
   end
+end
+
+-- Dragging a bag window: where you let go of it is where the bags open from then on.
+function Ti.DragBag(f)
+  if drag or others.held or Locked(f) or Theirs(f) then return end
+  local main = MainBag(BagFrames())
+  local r, m = RectOf(f), main and RectOf(main)
+  if not (r and m) then return end
+  local pts = {}
+  for n = 1, f:GetNumPoints() or 0 do pts[n] = { f:GetPoint(n) } end
+  drag = { f = f, pts = pts, r = r, main = m }
+  f:SetMovable(true)
+  f:SetClampedToScreen(true) -- (only while it's dragged)
+  f:StartMoving()
+end
+function Ti.DropBag(f)
+  local d = drag
+  if not d or d.f ~= f then return end
+  LetGo(f)
+  local r = RectOf(f)
+  -- back on what it hung from, then all the bags move as far as this one was dragged
+  f:ClearAllPoints()
+  for _, p in ipairs(d.pts) do f:SetPoint(p[1], p[2], p[3], p[4], p[5]) end
+  if not r then return end
+  local s = Spots()
+  local b = s.bags
+  b.mode, b.l, b.b, b.w, b.h = "spot", d.main.l + r.l - d.r.l, d.main.b + r.b - d.r.b, d.main.w, d.main.h
+  Ti.PlaceBags()
+  if not s.told then
+    s.told = true
+    NS.Print("your bags open here from now on. To put them back: Settings, Tooltip and bags.")
+  end
+end
+local grips = {}
+function Ti.Grip(f)
+  if not f or grips[f] or not (f.HookScript and f.RegisterForDrag) or Theirs(f) then return end
+  if f.IsForbidden and f:IsForbidden() then return end
+  grips[f] = true
+  local function Up() NS.Safe("bags", Ti.DragBag, f) end
+  local function Down() NS.Safe("bags", Ti.DropBag, f) end
+  f:RegisterForDrag("LeftButton")
+  f:HookScript("OnDragStart", Up)
+  f:HookScript("OnDragStop", Down)
+  f:HookScript("OnHide", Down)
+  -- the title bar has a button of the game's over it (a click there opens the bag menu, as the bag's round picture does): a
+  -- strip of ours on top, so a drag there moves the window
+  local bar = f.TitleContainer
+  if bar and bar.GetFrameLevel then
+    local g = CreateFrame("Frame", nil, f)
+    g:SetAllPoints(bar)
+    g:SetFrameLevel(math.min(9999, bar:GetFrameLevel() + 1))
+    g:EnableMouse(true)
+    g:RegisterForDrag("LeftButton")
+    g:SetScript("OnDragStart", Up)
+    g:SetScript("OnDragStop", Down)
+    grips[f] = g
+  end
+end
+Ti.grips = grips
+local function GripAll()
+  for _, f in ipairs(BagFrames()) do Ti.Grip(f) end
 end
 
 -- "/sun place": a box for each, to drag where you want it; Done (or right-click a box) puts them away. They start in the middle
@@ -378,7 +562,8 @@ function Ti.Place(show)
 end
 function Ti.SpotsText()
   local s = Spots()
-  local t = s.tip.mode == "mouse" and ("tooltip at the mouse (" .. Side().label:lower() .. ")") or s.tip.mode == "spot" and "tooltip where you put it"
+  local mode = TipMode()
+  local t = mode == "mouse" and ("tooltip at the mouse (" .. Side().label:lower() .. ")") or mode == "spot" and "tooltip where you put it"
             or "tooltip at its usual place"
   return t .. "; " .. (s.bags.mode == "spot" and "bags where you put them" or "bags at their usual place") .. "."
 end
@@ -390,7 +575,7 @@ local function Other()
   NS.Print("OneForAll can move the tooltip and bags too: switch its own off (or OneForAll) so the two don't pull against each other.")
 end
 local function NextTip()
-  local m = Spots().tip.mode or "usual"
+  local m = TipMode()
   for i, k in ipairs(TIP_MODES) do if k == m then m = TIP_MODES[i % #TIP_MODES + 1] break end end
   Spots().tip.mode = m
   if m ~= "usual" then Other() end
@@ -412,11 +597,13 @@ local function NextBags()
 end
 
 NS.Setting("Tooltip and bags", "Where the tooltip shows", "The box that pops up for whatever you point at (creatures, herbs and veins, things "
-           .. "you can click, with Questie's quest lines). Usual place: the bottom right. At the mouse: beside your pointer. Where I put it: a spot you drag "
-           .. "to (/sun place).", function() return LABEL[Spots().tip.mode or "usual"] or LABEL.usual end, NextTip)
-NS.Setting("Tooltip and bags", "Which side of the mouse", "Where the tooltip sits when it's at the mouse.", function() return Side().label end, NextSide)
-NS.Setting("Tooltip and bags", "Where the bags open", "Usual place: the bottom right. Where I put it: a spot you drag to (/sun place); "
-           .. "separate bags keep their columns.", function() return Spots().bags.mode == "spot" and LABEL.spot or LABEL.usual end, NextBags)
+           .. "you can click, with Questie's quest lines). At the mouse: beside your pointer. Usual place: the bottom right. Where I put it: a spot you drag "
+           .. "to (/sun place).", function() return not Spots().tip.mode and others.tip and "Another addon's" or LABEL[TipMode()] or LABEL.usual end, NextTip)
+NS.Setting("Tooltip and bags", "Which side of the mouse", "Where the tooltip sits when it's at the mouse (near the screen's edge it goes to the other side).", function() return Side().label end, NextSide)
+NS.Setting("Tooltip and bags", "At the mouse in a fight too", "Off: while you fight, the tooltip goes to its usual place (the bottom right), out of the way.",
+           function() return Spots().tip.fight == true end, function(v) Spots().tip.fight = v and true or nil end)
+NS.Setting("Tooltip and bags", "Where the bags open", "Drag an open bag by its title bar (or any empty part of it) and your bags open there from then on; "
+           .. "separate bags keep their columns. Usual place: the bottom right. Another addon's: one that moves the bags itself; Sunstone leaves them to it.", function() return others.bags and "Another addon's" or Spots().bags.mode == "spot" and LABEL.spot or LABEL.usual end, NextBags)
 NS.Setting("Tooltip and bags", "Put them where I want them", "Shows a box for the tooltip and one for the bags in the middle of the screen: "
            .. "drag them, then Done.", function() return "Place" end, function() Ti.Place(true) end)
 
@@ -429,16 +616,18 @@ function Ti.SpotsInit()
     GameTooltip:HookScript("OnHide", function() following = nil end)
     -- something else takes the tooltip (a window, an addon): it stops following (the usual place sets it again right after)
     if hooksecurefunc then hooksecurefunc(GameTooltip, "SetOwner", function() following = nil end) end
+    -- at the mouse it goes at once when you point at something else: fading out, it would trail behind the pointer
+    if hooksecurefunc and GameTooltip.FadeOut then hooksecurefunc(GameTooltip, "FadeOut", function(tt) if following then tt:Hide() end end) end
   end
   if UpdateContainerFrameAnchors and hooksecurefunc then
-    hooksecurefunc("UpdateContainerFrameAnchors", function() NS.Safe("bags", Ti.PlaceBags) end)
+    hooksecurefunc("UpdateContainerFrameAnchors", function() NS.Safe("bags", GripAll); NS.Safe("bags", Ti.PlaceBags) end)
   end
   local c = ContainerFrameCombinedBags
   if c and c.HookScript then c:HookScript("OnShow", function() C_Timer.After(0, function() NS.Safe("bags", Ti.PlaceBags) end) end) end
 end
 end
 
-NS.Command("place", "- put the tooltip and your bags where you want them (drag the boxes, then Done)", function() Ti.Place() end)
+NS.Command("place", "- put the tooltip and your bags where you want them (drag the boxes, then Done; you can also just drag an open bag)", function() Ti.Place() end)
 
 function Ti:Init()
   Hook()
@@ -453,4 +642,6 @@ end
 NS.Setting("Tooltips", "Gear value on item tooltips", "How an item compares with what you wear, by your talent goal's stat weights.", function() return Ti.On("gear") end, function(v) Ti.Set("gear", v) end)
 NS.Setting("Tooltips", "Your other characters too", "Unbound gear: which of your other characters on this realm it would help.", function() return Ti.On("alts") end, function(v) Ti.Set("alts", v) end)
 NS.Setting("Tooltips", "Can I sell this?", "Keep, sell or auction, on every item.", function() return NS.Sell.TipOn() end, function(v) NS.Sell.SetTip(v) end)
+NS.Setting("Tooltips", "Auction House price", "What an item was last listed for, beside what a vendor pays, from your own scans: open the Auction "
+           .. "House and press Scan on Sunstone's panel now and then. With Auctionator on, its line shows instead.", function() return Ti.On("price") end, function(v) Ti.Set("price", v) end)
 NS.Setting("Tooltips", "Old spell ranks", "A line in chat when an old rank is still on your bars after training.", function() return Ti.On("ranks") end, function(v) Ti.Set("ranks", v) end)

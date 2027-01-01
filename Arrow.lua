@@ -112,10 +112,16 @@ local function Pin(size)
     if not t then return end
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
     GameTooltip:AddLine(t.title or "Sunstone", C.accent[1], C.accent[2], C.accent[3])
-    GameTooltip:AddLine(Ar.Picked() and "The place you picked. /sun way clear removes it." or "Your route's next stop.", C.dim[1], C.dim[2], C.dim[3], true)
+    GameTooltip:AddLine(Ar.Picked() and "The place you picked. Right-click: remove it." or "Your route's next stop.", C.dim[1], C.dim[2], C.dim[3], true)
     GameTooltip:Show()
   end)
   f:SetScript("OnLeave", function() GameTooltip:Hide() end)
+  f:SetScript("OnMouseUp", function(_, button)
+    if button ~= "RightButton" or not Ar.Picked() then return end
+    GameTooltip:Hide()
+    Ar.Clear()
+    NS.Print("that waypoint is cleared.")
+  end)
   return f
 end
 
@@ -170,9 +176,9 @@ function Ar.Hold(on)
 end
 
 -- A place you picked: it comes before the route until you arrive or clear it.
-function Ar.Go(m, x, y, title)
+function Ar.Go(m, x, y, title, hunt) -- hunt: a creature you're farming (Hunt.lua takes the arrow away with its marks)
   if type(m) ~= "number" or type(x) ~= "number" or type(y) ~= "number" then return false end
-  Ar.manual = { m = m, x = x, y = y, title = NS.Clean(title or "Your waypoint", 80) }
+  Ar.manual = { m = m, x = x, y = y, title = NS.Clean(title or "Your waypoint", 80), hunt = hunt and true or nil }
   local T = NS.Travel
   if T and T.Exit then
     local ok, kind, to = pcall(T.Exit, m, x * 100, y * 100)
@@ -347,8 +353,9 @@ local function Build()
   end)
   frame:SetScript("OnClick", function()
     if Ar.Picked() then
+      local hunt = Ar.manual and Ar.manual.hunt and NS.Hunt and NS.Hunt.Now()
       Ar.Clear()
-      NS.Print("that waypoint is cleared.")
+      NS.Print("that waypoint is cleared." .. (hunt and " The pink marks stay: right-click one, or /sun hunt off, when you're done." or ""))
     elseif NS.Route and NS.Route.SetArrowShown then
       NS.Route.SetArrowShown(false)
       NS.Print("arrow hidden; the route stays on the map and minimap. /sun arrow on brings it back.")

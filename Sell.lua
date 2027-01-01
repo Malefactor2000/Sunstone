@@ -1,5 +1,6 @@
 -- Sunstone: "Can I sell this?" For every item: sell it to a vendor, list it on the Auction House, keep it, or not sure, and why.
--- A line on the item's tooltip, and your bags sorted by it (Gold tab, Your bags). Reads only: it never sells, clicks, moves or
+-- A line on the item's tooltip with what it's listed for beside what a vendor pays, and your bags sorted by it (Gold tab,
+-- Your bags). Reads only: it never sells, clicks, moves or
 -- destroys anything, and it never tells you to destroy something. What it doesn't know it calls "not sure".
 
 local _, NS = ...
@@ -30,6 +31,13 @@ function S.Recipes(id)
           uses[m] = uses[m] or {}
           table.insert(uses[m], { prof, r })
         end
+      end
+    end
+    for _, r in ipairs(E.Data().smelting or {}) do -- ore, bars and Coal: a miner's, at a forge
+      r.prof = "Mining"
+      for k = 1, #r.r, 2 do
+        uses[r.r[k]] = uses[r.r[k]] or {}
+        table.insert(uses[r.r[k]], { "Mining", r })
       end
     end
   end
@@ -142,6 +150,7 @@ local function Work(id, link, bound)
   local function Say(v, why) r.v, r.why = v, why return r end
   -- what it goes for at the Auction House (nil when nobody has seen one, or you can't sell it)
   local soul = bound or bind == 1 or bind == 4 or class == 12
+  r.soul = soul and true or nil
   if not soul then
     local Fm = NS.Farm
     if Fm and Fm.Price then
@@ -156,6 +165,8 @@ local function Work(id, link, bound)
   end
   if NS.SoldWatch and NS.SoldWatch.Kept(id) then return Say("keep", "You marked it to keep.") end
   if TOOLS[id] then return Say("keep", "A tool you may need.") end
+  local use = NS.Places and NS.Places.USES and NS.Places.USES[id]
+  if use then return Say("keep", use.keep) end
   local scroll = NS.Class and NS.Class.ScrollKeep and NS.Class.ScrollKeep(id)
   if scroll then return Say("keep", scroll) end
   if NS.Class and NS.Class.IsScroll and NS.Class.IsScroll(id) then r.alt = "Only mages can read it: another player's mage may want it." end
@@ -202,10 +213,12 @@ local function Work(id, link, bound)
   -- your own professions
   local rec = S.Recipes(id)
   r.recipes = rec
-  local mine, other, gray = {}, {}, 0
+  local mine, other, gray, smelt = {}, {}, 0, nil
   for _, e in ipairs(rec) do
     local rank = E.Skill(e[1])
-    if rank then
+    if rank and e[2].sm then
+      if not smelt or (e[2].k <= rank and smelt.k > rank) then smelt = e[2] end
+    elseif rank then
       if rank >= (e[2].x or 999) then gray = gray + 1 else mine[e[1]] = (mine[e[1]] or 0) + 1 end
     else other[e[1]] = (other[e[1]] or 0) + 1 end
   end
@@ -219,10 +232,14 @@ local function Work(id, link, bound)
   for _, alt in ipairs(E.AltsWith and (function() local out = {} for p3 in pairs(other) do for _, a in ipairs(E.AltsWith(p3) or {}) do out[#out + 1] = { a, p3 } end end return out end)() or {}) do
     r.alt = r.alt or string.format("%s could use it (%s).", alt[1].name or "Another character", alt[2])
   end
+  -- (a miner can sell the ore or melt it down: said beside the price, and the reason to keep it when there's none)
+  local melt = smelt and string.format("You can smelt it: %s (Mining %d).", smelt.n, smelt.k)
+  r.alt = r.alt or melt
   -- worth listing?
   if r.ah and r.ah > (r.vendor or 0) * 1.4 + 30 and (quality or 1) > 0 then
     return Say("ah", string.format("About %s on the Auction House against %s at a vendor%s.", Money(r.ah), r.vendor and Money(r.vendor) or "nothing", r.once and " (one price seen)" or ""))
   end
+  if melt then if r.alt == melt then r.alt = nil end return Say("keep", melt) end
   if class == 1 or class == 11 then return Say("unsure", "A bag or quiver: keep it if it's bigger than one you wear.") end
   if class == 6 then return Say("keep", "Ammunition.") end
   if class == 5 then return Say("unsure", "A reagent: keep it if one of your spells uses it.") end
@@ -263,13 +280,72 @@ end
 function S.TipOn() return NS.db and NS.db.sellTip ~= false end
 function S.SetTip(on) NS.db.sellTip = on and true or false if NS.Window then NS.Window.Refresh() end end
 
-local function AddLine(tip, id, link)
-  if not S.TipOn() or not (tip and tip.AddLine) then return end
-  local v = S.Verdict(id, link)
+-- Auctionator's own price line is on the tooltip: one is enough
+local function Theirs()
+  local c = Auctionator and Auctionator.Config
+  if type(c) ~= "table" or type(c.Get) ~= "function" or type(c.Options) ~= "table" then return false end
+  local ok, on = pcall(c.Get, c.Options.AUCTION_TOOLTIPS)
+  return ok and on == true
+end
+local function Ago(d)
+  if type(d) ~= "number" then return "at the last scan" end
+  return d <= 0 and "today" or d == 1 and "yesterday" or d .. " days ago"
+end
+-- a random bonus ("of the Eagle"): prices are kept by item, so the cheapest may carry another bonus
+local function Suffixed(link)
+  local s = type(link) == "string" and link:match("item:%d+:[^:]*:[^:]*:[^:]*:[^:]*:[^:]*:(%-?%d+)")
+  return s ~= nil and s ~= "0"
+end
+
+-- What it was last listed for beside what a vendor pays -> left, right, the small print (nil: nothing to say). What things sold
+-- for can't be seen by any addon: these are asking prices, from your own scans (or Auctionator's).
+function S.PriceLine(id, v, link, count)
+  if not (NS.Tips and NS.Tips.On("price")) or v.soul or Theirs() then return nil end
+  local A = NS.Auction
+  if not (A and A.Latest and A.Any and A.Any()) then return nil end
+  local p, age, n = A.Latest(id)
+  local right = v.vendor and "Vendor " .. Money(v.vendor) or "No vendor buys it"
+  if not p then
+    if (v.quality or 0) < 1 then return nil end
+    return "|cff" .. HEX.unsure .. "Auction House: no price seen yet|r", "|cff" .. HEX.unsure .. right .. "|r"
+  end
+  local better = p * 0.95 > (v.vendor or 0) -- (less the house's cut)
+  local small = (Suffixed(link) and "Cheapest listed with any bonus, " or "Cheapest listed ") .. Ago(age) .. (type(n) == "number" and n > 0 and string.format(" (%d up)", n) or "")
+  local u = A.Usual and A.Usual(id)
+  if u and (u.days or 0) >= 2 and (u.usual > p * 1.25 or u.usual < p * 0.8) then small = small .. ", usually " .. Money(u.usual) end
+  small = small .. "."
+  if type(count) == "number" and count > 1 then
+    small = small .. string.format(" All %d: %s%s.", count, Money(p * count), v.vendor and (", or " .. Money(v.vendor * count) .. " at a vendor") or "")
+  end
+  return "|cff" .. (better and HEX.ah or HEX.unsure) .. "Auction House " .. Money(p) .. "|r", "|cff" .. (better and HEX.unsure or HEX.sell) .. right .. "|r", small
+end
+
+-- how many are in the bag slot you're pointing at
+local function Stack(tip, id)
+  local o = tip.GetOwner and tip:GetOwner()
+  if not (o and o.GetBagID and o.GetID and C_Container and C_Container.GetContainerItemInfo) then return nil end
+  local ok, i = pcall(function() return C_Container.GetContainerItemInfo(o:GetBagID(), o:GetID()) end)
+  return ok and type(i) == "table" and i.itemID == id and i.stackCount or nil
+end
+
+local function AddLine(tip, id, link, data)
+  if not (tip and tip.AddLine) then return end
+  local price = NS.Tips and NS.Tips.On("price")
+  if not S.TipOn() and not price then return end
+  local bound = link and NS.Tips and NS.Tips.Bound and NS.Tips.Bound(data, link) or nil
+  local v = S.Verdict(id, link, bound)
   if not v then return end
-  tip:AddLine("|cff" .. "8f7d68" .. "Sunstone:|r |cff" .. HEX[v.v] .. WORD[v.v] .. "|r", 1, 1, 1)
-  tip:AddLine(v.why, 0.72, 0.69, 0.62, true)
-  if v.alt and v.v ~= "keep" then tip:AddLine(v.alt, 0.72, 0.69, 0.62, true) end
+  local left, right, small
+  if price then left, right, small = S.PriceLine(id, v, link, Stack(tip, id)) end
+  if S.TipOn() then
+    tip:AddLine("|cff" .. "8f7d68" .. "Sunstone:|r |cff" .. HEX[v.v] .. WORD[v.v] .. "|r", 1, 1, 1)
+    if not (small and v.v == "ah") then tip:AddLine(v.why, 0.72, 0.69, 0.62, true) end -- (the prices are the reason: once is enough)
+    if v.alt and v.v ~= "keep" then tip:AddLine(v.alt, 0.72, 0.69, 0.62, true) end
+  end
+  if left then
+    if tip.AddDoubleLine then tip:AddDoubleLine(left, right, 1, 1, 1, 1, 1, 1) else tip:AddLine(left .. "  " .. right, 1, 1, 1) end
+    if small then tip:AddLine(small, 0.56, 0.49, 0.41, true) end
+  end
 end
 S.AddLine = AddLine
 
@@ -278,7 +354,7 @@ local function Hook()
     TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, function(tip, data)
       if tip ~= GameTooltip and tip ~= ItemRefTooltip then return end
       local id = type(data) == "table" and data.id
-      if type(id) == "number" then NS.Safe("can I sell this", AddLine, tip, id, type(data.hyperlink) == "string" and data.hyperlink or nil) end
+      if type(id) == "number" then NS.Safe("can I sell this", AddLine, tip, id, type(data.hyperlink) == "string" and data.hyperlink or nil, data) end
     end)
   elseif GameTooltip and GameTooltip.HookScript then
     pcall(GameTooltip.HookScript, GameTooltip, "OnTooltipSetItem", function(tip)

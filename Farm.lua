@@ -242,6 +242,24 @@ function Fm.Chance(item, npc)
   if mine and mine > 0 and own >= MIN_OWN then return mine, string.format("your %d corpses", own) end
 end
 
+-- How many of this item one corpse gives on average: more than 1 where they come two or three at a time (60 quilboar tusks are far fewer
+-- than 60 kills); nil = nobody knows
+function Fm.PerKill(item, npc)
+  local p = Fm.Chance(item, npc)
+  if not p then return nil end
+  local m, t = Rec(npc), Table(npc)
+  local own = m and m.l or 0
+  local mine = own > 0 and (List(m.i)[item] or 0) / own or nil
+  local base
+  if t then
+    for k = 1, #List(t.loot), 2 do if t.loot[k] == item then base = t.loot[k + 1] end end
+  end
+  if not base and byNpc and byNpc[npc] and byNpc[npc][item] then base = byNpc[npc][item] / 100 * (M() and M().several and M().several[item] or 1) end
+  if mine and mine > 0 and (own >= PRIOR or not base and own >= MIN_OWN) then return mine end
+  if base and mine then return (own * mine + PRIOR * base) / (own + PRIOR) end
+  return base or p
+end
+
 local FROM = { players = "corpses Sunstone's players shared", you = "your own corpses", mixed = "your own corpses and Classic's loot tables", classic = "Classic's loot tables (Forever's may differ a little)",
                questie = "Questie's (Wowhead) rates, which only cover some items" }
 Fm.FROM = FROM
@@ -395,7 +413,7 @@ function Fm.CreaturePage(id)
 end
 
 function Fm.SpotPage(r)
-  local rows = { E.At({ t = string.format("About %s an hour", Money(r.gph)),
+  local rows = { E.At({ t = string.format("About %s an hour", Money(r.gph)), hunt = NS.Hunt and NS.Hunt.Mobs(r.mobs), near = r.p,
                         d = string.format("%s\nAbout %d kills an hour, %d spawns.%s", E.PlaceText(r.p), math.floor(r.kph + 0.5), r.n,
                                           r.vph < r.gph * 0.97 and (" Selling everything to a vendor instead: " .. Money(r.vph) .. " an hour.") or "") }, r.p) }
   if r.rph and r.rph > 1 then rows[#rows + 1] = { t = string.format("Random greens: about %s more an hour on average", Money(r.rph)), d = "Luck, so it isn't counted above.", dim = true } end
@@ -417,6 +435,7 @@ function Fm.ItemPage(it)
                  { t = string.format("About %s an hour from this alone", Money(it.worth)), d = string.format("About %.0f of them an hour at the spot below.", it.ph) } }
   rows[#rows + 1] = { h = "Best spot for it" }
   rows[#rows + 1] = { t = string.format("About %s an hour in all", Money(it.spot.gph)), d = E.PlaceText(it.spot.p), m = it.spot.p.m, x = it.spot.p.x, y = it.spot.p.y,
+                      hunt = NS.Hunt and NS.Hunt.Mobs(it.spot.mobs), near = it.spot.p,
                       page = function() return Fm.SpotPage(it.spot) end, tex = "Interface\\Icons\\INV_Misc_Coin_01" }
   rows[#rows + 1] = { h = "Who drops it there" }
   for _, m in ipairs(it.spot.mobs) do

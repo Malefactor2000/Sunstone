@@ -102,12 +102,17 @@ end
 function PP.Reduction(armor, L) return armor / (armor + 400 + 85 * L) end -- against something of the same level (Classic's rule)
 
 -- your own pet's real numbers against what Sunstone works out for it: how far off the estimate is
+-- (each of your pets keeps its own last reading, so the family on show goes by your pet of that family where you have one)
 local TRAIT
-local function Yard()
+local function Yard(fam)
+  local own
+  for _, r in pairs(NS.cdb and type(NS.cdb.petYard) == "table" and NS.cdb.petYard or {}) do
+    if type(r) == "table" and r.fam == fam and (not own or (N(r.at) or 0) > (N(own.at) or 0)) then own = r end
+  end
+  if own then return own end
   local y = NS.cdb and NS.cdb.petReal
-  if type(y) ~= "table" then return nil end
-  -- (read before 2.8.1, when a speed trait was counted as more damage: the same reading by today's rule)
-  if y.trait and TRAIT[y.trait] and not y.even then y.dps = (tonumber(y.dps) or 1) * (1 + TRAIT[y.trait] / 100); y.even = true end
+  -- (a reading taken with a buff on the pet, or before 2.9.7, which didn't look for one, says nothing about its own strength)
+  if type(y) ~= "table" or not y.clean then return nil end
   return y
 end
 
@@ -136,10 +141,10 @@ end
 local FOREVER_HP = 1.15 * 1.25
 -- What a pet of a family is at a level with a set of skills ({ name = true }); trait: the speed trait to use (false: none) in place of
 -- the beast's
-function PP.Numbers(f, L, set, npc, raw, trait)
+function PP.Numbers(f, L, set, npc, raw, trait) -- raw: true = the plain estimate, a reading = that pet's
   local base = List(Num().base)[math.max(1, math.min(60, L))] or { 1, 0, 20, 20, 20 }
   local fam = List(Num().fam)[f.n] or { 0, 0, 0 }
-  local y = not raw and Yard() or nil
+  local y = type(raw) == "table" and raw or not raw and Yard(f.n) or nil
   local o = { L = L, tp = 0, tpMax = L * 5, actives = 0, unknown = 0, skills = {}, yard = y }
   local hp, armor = base[1] * (1 + fam[3] / 100), base[2] * (1 + fam[2] / 100)
   hp, armor = hp * (y and y.hp or raw and 1 or FOREVER_HP), armor * (y and y.armor or 1)
@@ -361,6 +366,44 @@ local function PetBuffs()
   end
   return out
 end
+-- A buff on your pet that runs out (a blessing, a scroll...): with one its sheet isn't its own strength. (Whether world buffs reach pets on
+-- Forever isn't known.) Mend Pet and feeding don't change its sheet. The 15% haste buffs count on YOU as well: on 27 December 2026 a bear
+-- with no buff of its own swung every 1.391 seconds, and every 1.569 a few hours later (and before): 13% apart, too close to 15% to
+-- take for its own. -> the buff's name and whether it's on you, or nil
+local HARMLESS = { 136, 1539 } -- Mend Pet, Feed Pet Effect
+local HASTE = { 16609, 355366, 460940 } -- Warchief's Blessing (both), Might of Stormwind
+local function BuffNames(ids)
+  local out = {}
+  for _, id in ipairs(ids) do
+    local ok, n = pcall(function() return C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(id) or GetSpellInfo and GetSpellInfo(id) end)
+    if ok and Plain(n) and n then out[n] = true end
+  end
+  return out
+end
+local function TimedBuff(unit, wanted)
+  for i = 1, 40 do
+    local name, ends
+    if C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
+      local ok, a = pcall(C_UnitAuras.GetAuraDataByIndex, unit, i, "HELPFUL")
+      if not (ok and type(a) == "table") then break end
+      name, ends = a.name, a.expirationTime
+    elseif UnitBuff then
+      local r = { pcall(UnitBuff, unit, i) }
+      if not r[1] or r[2] == nil then break end
+      name, ends = r[2], r[7]
+    else
+      break
+    end
+    if (N(ends) or 0) > 0 and Plain(name) and type(name) == "string" and wanted(name) then return name end
+  end
+end
+function PP.Boost()
+  local fine, haste = BuffNames(HARMLESS), BuffNames(HASTE)
+  local name = TimedBuff("pet", function(n) return not fine[n] and not TRAIT[n] end)
+  if name then return name end
+  name = TimedBuff("player", function(n) return haste[n] end)
+  return name, name and true or nil
+end
 -- The attack-speed trait your pet has right now (in its spell book, or as a buff), or nil
 function PP.LiveTrait()
   for _, s in ipairs(PetBook()) do if TRAIT[s[1]] then return s[1] end end
@@ -423,6 +466,36 @@ function PP.Loyalty()
   return k, k == mine, mine
 end
 
+-- Every pet's last good reading, by name: how the ones you have compare doesn't need them at one level or on one day
+local KEEP = 6
+function PP.Keep(me)
+  local all = type(NS.cdb.petYard) == "table" and NS.cdb.petYard or {}
+  NS.cdb.petYard = all
+  all[me.name] = { fam = me.fam, name = me.name, level = me.level, at = me.at, trait = me.trait, set = me.set, hp = me.hp, armor = me.armor, dps = me.dps }
+  local names = {}
+  for n in pairs(all) do names[#names + 1] = n end
+  table.sort(names, function(a, b) return (N(all[a].at) or 0) > (N(all[b].at) or 0) end)
+  for k = KEEP + 1, #names do all[names[k]] = nil end
+end
+-- After a fight: read the pet that's out if there's nothing yet for its level (a buff that spoiled the last try may be gone by now)
+function PP.Reread()
+  if not (IsHunter() and UnitExists and UnitExists("pet")) then return end
+  local name = UnitName("pet")
+  local r = Plain(name) and name and type(NS.cdb.petYard) == "table" and NS.cdb.petYard[name]
+  if r and r.level == N(UnitLevel("pet")) and time() - (N(r.at) or 0) < 1800 then return end
+  return PP.ReadPet()
+end
+-- Your own pets side by side, all worked out for the level of the highest -> { { name, fam, level read at, numbers } }, that level
+function PP.Yours()
+  local out, L = {}, 0
+  for _, r in pairs(type(NS.cdb.petYard) == "table" and NS.cdb.petYard or {}) do
+    -- (not seen for a month: probably let go)
+    if type(r) == "table" and PP.Family(r.fam) and N(r.level) and time() - (N(r.at) or 0) < 30 * 86400 then out[#out + 1] = r; L = math.max(L, r.level) end
+  end
+  for k, r in ipairs(out) do out[k] = { r.name, r.fam, r.level, PP.Numbers(PP.Family(r.fam), L, List(r.set), nil, r, r.trait or false) } end
+  table.sort(out, function(a, b) return a[4].total > b[4].total end)
+  return out, L
+end
 function PP.ReadPet()
   if not (IsHunter() and UnitExists and UnitExists("pet")) or (UnitAffectingCombat and UnitAffectingCombat("pet")) then return nil end
   local f = UnitFamily("pet")
@@ -446,14 +519,33 @@ function PP.ReadPet()
   me.loyalty, me.tp, me.spent = ReadLoyalty(L)
   -- (its speed trait is the game's, not an error to correct for: the one it has now, read off the pet itself)
   local npc, trait = PetNpc(), PP.LiveTrait() or false
-  me.trait, me.even = trait or nil, true
+  me.trait = trait or nil
   local o = PP.Numbers(f, L, set, npc, true, trait)
   local plain = PP.Numbers(f, L, {}, npc, true, trait)
   local extraHp, extraAr = o.hp - plain.hp, o.armor - plain.armor
   local function Ratio(a, b) local r = a and b and b > 0 and a / b or nil; return r and r > 0.4 and r < 2.5 and r or nil end
-  me.hp = Ratio(hp - extraHp, plain.hp) or 1
-  me.armor = Ratio(me.armor0 and (me.armor0 - extraAr), plain.armor) or 1
-  me.dps = Ratio(me.dps0 and me.dps0 / ((me.happy and me.happy > 0 and me.happy or 125) / 100), plain.dpsCalm) or 1
+  me.buff, me.buffYou = PP.Boost()
+  -- (the haste on you only makes it swing faster: the hits stay the same size, 42.3 with it and 42.4 without at level 20 on 27 December
+  -- 2026. So with its own speed known, that buff can be worked out of the reading)
+  local own = me.buffYou and trait and PP.TraitSpeed(trait)
+  if own and lo and hi then me.dps0, me.speed, me.buff, me.buffYou = (lo + hi) / 2 / own, own, nil, nil end
+  if not me.buff then
+    me.hp = Ratio(hp - extraHp, plain.hp) or 1
+    me.armor = Ratio(me.armor0 and (me.armor0 - extraAr), plain.armor) or 1
+    me.dps = Ratio(me.dps0 and me.dps0 / ((me.happy and me.happy > 0 and me.happy or 125) / 100), plain.dpsCalm) or 1
+    -- (where the game doesn't say how happy the pet is: a reading 20% or 40% under this pet's last one is its mood, not its strength. The same
+    -- bear read 24.6 a second and 30.7 an hour later at the same level, 31 December 2026: just the 25% between content and happy)
+    local last = me.happy == nil and type(NS.cdb.petYard) == "table" and NS.cdb.petYard[me.name]
+    if type(last) == "table" and last.fam == me.fam and N(last.dps) and last.dps > 0 then
+      local r = me.dps / last.dps
+      if math.abs(r - 0.8) < 0.02 or math.abs(r - 0.6) < 0.02 then me.dps, me.mood = last.dps, r < 0.7 and "unhappy" or "content" end
+    end
+    me.clean, me.by, me.byLevel = true, me.name, L
+    PP.Keep(me)
+  else
+    local old = Yard(f.n) -- (the last reading without one still holds)
+    if old then me.hp, me.armor, me.dps, me.clean, me.by, me.byLevel = old.hp, old.armor, old.dps, true, old.by or old.name, old.byLevel or old.level end
+  end
   NS.cdb.petReal = me
   return me
 end
@@ -662,8 +754,8 @@ local function Make(row)
   end)
   p.follow = NS.Button(p, "", 112, function() local s = PP.State(); s.follow = not s.follow; Redo() end)
   p.pet = NS.Button(p, "My pet", 52, function()
-    local me = PP.ReadPet() or Yard()
-    if not me then NS.Print("Call your pet first.") return end
+    local me = PP.ReadPet() or NS.cdb.petReal
+    if type(me) ~= "table" then NS.Print("Call your pet first.") return end
     local s = PP.State()
     s.fam, s.npc, s.level, s.loy = me.fam, nil, me.level, nil
     s.sets[me.fam] = me.set
@@ -685,7 +777,7 @@ local function Make(row)
   end)
   p.go = NS.Button(p, "Go", 36, function()
     local e = PP.State().npc and PP.Beast(PP.State().npc)
-    if e and e.b[5] then NS.Window.Go({ t = e.b[2], m = e.b[5], x = e.b[6] / 100, y = e.b[7] / 100 }) end
+    if e and e.b[5] then NS.Window.Go({ t = e.b[2], m = e.b[5], x = e.b[6] / 100, y = e.b[7] / 100, hunt = PP.State().npc }) end
   end)
   return p
 end
@@ -849,7 +941,7 @@ local function Update(p, width)
   p.where:ClearAllPoints(); p.where:SetPoint("LEFT", p.target, "RIGHT", 4, 0)
   p.go:ClearAllPoints(); p.go:SetPoint("LEFT", p.where, "RIGHT", 4, 0)
   local pos = e and e.b[5]
-  p.where:SetShown(pos ~= nil); p.go:SetShown(pos ~= nil)
+  p.where:SetShown(pos ~= nil); p.go:SetShown(pos ~= nil); p.go:SetText(NS.Hunt and NS.Hunt.Is(s.npc) and "Stop" or "Go")
   p.follow:ClearAllPoints(); p.follow:SetPoint("TOPLEFT", x0, y2)
   p.follow:SetText(s.follow and "Follows my target" or "Follow target")
   p.follow:SetActive(s.follow)
@@ -908,10 +1000,20 @@ local function Update(p, width)
   p.note:ClearAllPoints()
   p.note:SetPoint("TOPLEFT", 12, y4)
   p.note:SetWidth(width - 24)
-  local y = Yard()
+  local y = Yard(f.n)
   local lines = {}
+  local yours, at = PP.Yours()
+  if #yours > 1 then
+    lines[1] = "Your own pets, each worked out for level " .. at .. " from its own sheet:"
+    for _, r in ipairs(yours) do
+      lines[#lines + 1] = string.format("   %s (%s): %s damage a second%s, %d health%s", NS.Clean(r[1], 24), r[2], One(r[4].dps), r[4].skillDps > 0.05 and ", " .. One(r[4].total) .. " with its skills" or "", r[4].hp,
+        r[3] < at and string.format(" (read at %d)", r[3]) or "")
+    end
+  end
   if pin then lines[#lines + 1] = "Compared with " .. pin.name .. " (" .. pin.fam .. ", its own set): the light mark on each bar." end
-  lines[#lines + 1] = y and string.format("Corrected by your own pet (%s, level %d): your talents and gear are in these numbers.", NS.Clean(y.name, 24), y.level)
+  local with = type(NS.cdb.petReal) == "table" and NS.cdb.petReal.buff
+  lines[#lines + 1] = y and string.format("Corrected by your own pet (%s, level %d): your talents and gear are in these numbers.", NS.Clean(y.by or y.name, 24), y.byLevel or y.level)
+    or type(with) == "string" and "Not corrected by your own pet yet: " .. (NS.cdb.petReal.buffYou and "you" or "it") .. " had " .. NS.Clean(with, 40) .. " on, and a buff would count as its own strength. Press My pet once it has worn off."
     or "Family and skill numbers are Forever's own. By level: Classic's armor and attacks, and its health with Forever's two raises, for a happy pet: " .. (IsHunter() and "call your pet and they're corrected by it." or "yours may differ a little.")
   p.note:SetText(table.concat(lines, "\n"))
   return -y4 + (#lines * 14) + 12
@@ -1041,6 +1143,7 @@ function PP:Init()
     Paw()
   end)
   NS.On("UNIT_PET", function(unit) if unit == "player" then NS.Debounce("readPet", 2, function() NS.Safe("pet", PP.ReadPet) end) end end)
+  NS.On("PLAYER_REGEN_ENABLED", function() NS.Debounce("readPet", 3, function() NS.Safe("pet", PP.Reread) end) end)
   if IsHunter() then C_Timer.After(6, function() NS.Safe("pet", PP.ReadPet) end) end
   if TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall and Enum and Enum.TooltipDataType and Enum.TooltipDataType.Unit then
     TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Unit, function(tip)

@@ -331,7 +331,8 @@ local function Build()
     for _, b in ipairs(fms) do
       if a ~= b then
         local dd = Dist(a, b)
-        if dd then Link(a, b, dd * 1.1 / FLY + 20, "fly") end
+        local secs, none = T.FlySecs(a, b)
+        if dd and not none then Link(a, b, (secs or dd * 1.1 / FLY) + 20, "fly") end
       end
     end
   end
@@ -1209,6 +1210,193 @@ function T.LearnFlights() -- the flight map is open
   end
 end
 
+---------------------------------------------------------------------------
+-- How long a flight takes: the game's own routes, which the birds fly at 30 yards a second (25 of the user's flights, timed, all came out
+-- within about a second). The user, 31 December 2026: "when choosing a flight path, it should show the time it takes to use it".
+---------------------------------------------------------------------------
+-- TAXI (written by tools/addon_data/taxi.py from the game's tables): the points, { name, side, continent, world position }, and the
+-- seconds from each to the ones next to it
+local TAXI_POINTS = {
+  [2]={"Stormwind, Elwynn","A",0,479,-8833},[4]={"Sentinel Hill, Westfall","A",0,1037,-10629},[5]={"Lakeshire, Redridge","A",0,-2231,-9429},
+  [6]={"Ironforge, Dun Morogh","A",0,-1155,-4822},[7]={"Menethil Harbor, Wetlands","A",0,-783,-3792},[8]={"Thelsamar, Loch Modan","A",0,-2930,-5422},
+  [10]={"The Sepulcher, Silverpine Forest","H",0,1537,479},[11]={"Undercity, Tirisfal","H",0,268,1569},
+  [12]={"Darkshire, Duskwood","A",0,-1262,-10515},[13]={"Tarren Mill, Hillsbrad","H",0,-860,0},[14]={"Southshore, Hillsbrad","A",0,-515,-711},
+  [16]={"Refuge Pointe, Arathi","A",0,-2515,-1241},[17]={"Hammerfall, Arathi","H",0,-3497,-916},[18]={"Booty Bay, Stranglethorn","H",0,510,-14444},
+  [19]={"Booty Bay, Stranglethorn","A",0,464,-14473},[20]={"Grom'gol, Stranglethorn","H",0,146,-12414},[21]={"Kargath, Badlands","H",0,-2180,-6634},
+  [22]={"Thunder Bluff, Mulgore","H",1,30,-1197},[23]={"Orgrimmar, Durotar","H",1,-4316,1678},[25]={"Crossroads, The Barrens","H",1,-2596,-442},
+  [26]={"Auberdine, Darkshore","A",1,558,6341},[27]={"Rut'theran Village, Teldrassil","A",1,841,8644},[28]={"Astranaar, Ashenvale","A",1,-289,2827},
+  [29]={"Sun Rock Retreat, Stonetalon Mountains","H",1,1040,967},[30]={"Freewind Post, Thousand Needles","H",1,-2414,-5408},
+  [31]={"Thalanaar, Feralas","A",1,-776,-4492},[32]={"Theramore, Dustwallow Marsh","A",1,-4517,-3825},
+  [33]={"Stonetalon Peak, Stonetalon Mountains","A",1,1462,2681},[37]={"Nijel's Point, Desolace","A",1,1326,139},
+  [38]={"Shadowprey Village, Desolace","H",1,3264,-1768},[39]={"Gadgetzan, Tanaris","A",1,-3735,-7224},[40]={"Gadgetzan, Tanaris","H",1,-3780,-7049},
+  [41]={"Feathermoon, Feralas","A",1,3339,-4374},[42]={"Camp Mojache, Feralas","H",1,199,-4420},[43]={"Aerie Peak, The Hinterlands","A",0,-2003,284},
+  [44]={"Valormok, Azshara","H",1,-4390,3662},[45]={"Nethergarde Keep, Blasted Lands","A",0,-3436,-11112},
+  [48]={"Bloodvenom Post, Felwood","H",1,-337,5068},[49]={"Moonglade","A",1,-2487,7458},[52]={"Everlook, Winterspring","A",1,-4742,6799},
+  [53]={"Everlook, Winterspring","H",1,-4611,6813},[55]={"Brackenwall Village, Dustwallow Marsh","H",1,-2842,-3147},
+  [56]={"Stonard, Swamp of Sorrows","H",0,-3279,-10457},[58]={"Zoram'gar Outpost, Ashenvale","H",1,997,3375},
+  [61]={"Splintertree Post, Ashenvale","H",1,-2525,2302},[64]={"Talrendis Point, Azshara","A",1,-3881,2722},
+  [65]={"Talonbranch Glade, Felwood","A",1,-1950,6206},[66]={"Chillwind Camp, Western Plaguelands","A",0,-1430,931},
+  [67]={"Light's Hope Chapel, Eastern Plaguelands","A",0,-5341,2271},[68]={"Light's Hope Chapel, Eastern Plaguelands","H",0,-5287,2327},
+  [69]={"Moonglade","H",1,-2123,7470},[70]={"Flame Crest, Burning Steppes","H",0,-2188,-7504},
+  [71]={"Morgan's Vigil, Burning Steppes","A",0,-2738,-8365},[72]={"Cenarion Hold, Silithus","H",1,837,-6811},
+  [73]={"Cenarion Hold, Silithus","A",1,772,-6762},[74]={"Thorium Point, Searing Gorge","A",0,-1168,-6553},
+  [75]={"Thorium Point, Searing Gorge","H",0,-1100,-6555},[76]={"Revantusk Village, The Hinterlands","H",0,-4720,-635},
+  [77]={"Camp Taurajo, The Barrens","H",1,-1883,-2381},[79]={"Marshal's Refuge, Un'Goro Crater","AH",1,-1143,-6114},
+  [80]={"Ratchet, The Barrens","AH",1,-3773,-895},[559]={"Summit of Eternity, Mount Hyjal","AH",1,-3307,5283},
+  [3203]={"Rog'mar, Riverglades","H",0,-4783,-7924},[3242]={"Tainted Foothills, Mount Hyjal","AH",1,-2836,4394},
+  [3276]={"Farholde Keep, Riverglades","A",0,-4830,-9104},
+}
+local TAXI_LEGS = {
+  [2]={[4]=78,[5]=113,[6]=259,[12]=116,[19]=244,[45]=176,[71]=157},[4]={[2]=81,[5]=130,[12]=97,[19]=185},
+  [5]={[2]=112,[4]=133,[12]=60,[71]=61,[3276]=132},[6]={[2]=210,[7]=129,[8]=101,[14]=265,[16]=253,[43]=298,[66]=294,[67]=348,[74]=86},
+  [7]={[6]=89,[8]=163,[14]=107,[16]=113},[8]={[6]=109,[7]=152,[16]=163,[3276]=184},[10]={[11]=111,[13]=96},
+  [11]={[10]=106,[13]=141,[17]=300,[21]=495,[68]=262,[76]=284},[12]={[2]=88,[4]=93,[5]=60,[19]=171,[45]=97},
+  [13]={[10]=100,[11]=139,[17]=118,[76]=195},[14]={[6]=206,[7]=110,[16]=74,[43]=71,[66]=81},[16]={[6]=270,[7]=126,[8]=170,[14]=87,[43]=72},
+  [17]={[11]=259,[13]=116,[21]=259,[76]=90,[3203]=326},[18]={[20]=102,[21]=406,[56]=266},[19]={[2]=219,[4]=181,[12]=175},
+  [20]={[18]=81,[21]=327,[56]=205},[21]={[11]=497,[17]=263,[18]=416,[20]=313,[56]=281,[70]=86,[75]=56,[3203]=127},
+  [22]={[23]=207,[25]=158,[29]=181,[30]=204,[38]=158,[40]=290,[42]=252,[44]=269,[55]=238,[77]=87},
+  [23]={[22]=225,[25]=110,[40]=417,[44]=99,[48]=252,[53]=319,[55]=228,[61]=89},
+  [25]={[22]=182,[23]=142,[29]=150,[30]=184,[40]=303,[42]=252,[44]=168,[48]=253,[55]=163,[58]=230,[61]=162,[77]=90,[80]=52},
+  [26]={[27]=84,[28]=176,[32]=674,[33]=181,[37]=291,[41]=472,[49]=151,[64]=299,[65]=189},[27]={[26]=85},[28]={[26]=148,[33]=153,[64]=148},
+  [29]={[22]=174,[25]=149,[38]=143},[30]={[22]=225,[25]=194,[40]=93,[42]=123,[77]=137},[31]={[32]=159,[39]=171,[41]=178},
+  [32]={[26]=621,[31]=163,[37]=334,[39]=156,[64]=235,[80]=115},[33]={[26]=177,[28]=154,[37]=127},[37]={[26]=282,[32]=307,[33]=119,[41]=232},
+  [38]={[22]=178,[29]=199,[42]=196},[39]={[31]=177,[32]=154,[73]=197,[79]=104},
+  [40]={[22]=304,[23]=350,[25]=300,[30]=87,[42]=199,[55]=222,[72]=233,[79]=107},[41]={[26]=467,[31]=155,[37]=227,[73]=159},
+  [42]={[22]=259,[25]=264,[30]=107,[38]=201,[40]=201,[72]=130},[43]={[6]=255,[14]=68,[16]=76,[66]=53,[67]=164},
+  [44]={[22]=257,[23]=121,[25]=172,[48]=232,[53]=130,[61]=93},[45]={[2]=189,[12]=92,[71]=208},[48]={[23]=258,[25]=241,[44]=241,[53]=190,[69]=165},
+  [49]={[26]=142,[52]=130,[65]=61},[52]={[49]=121,[64]=176,[65]=122,[3242]=135},[53]={[23]=304,[44]=136,[48]=195,[69]=134,[3242]=136},
+  [55]={[22]=224,[23]=217,[25]=162,[40]=222},[56]={[18]=260,[20]=188,[21]=285,[70]=197,[3203]=170},[58]={[25]=228,[61]=167},
+  [61]={[23]=96,[25]=160,[44]=96,[58]=166},[64]={[26]=301,[28]=153,[32]=241,[52]=178,[65]=283,[80]=135},[65]={[26]=187,[49]=67,[52]=120,[64]=282},
+  [66]={[6]=259,[14]=85,[43]=65,[67]=146},[67]={[6]=367,[43]=162,[66]=149},[68]={[11]=261,[76]=141},[69]={[48]=157,[53]=142},
+  [70]={[21]=100,[56]=213,[75]=72,[3203]=137},[71]={[2]=151,[5]=63,[45]=210,[74]=103,[3276]=131},[72]={[40]=241,[42]=130,[79]=97},
+  [73]={[39]=188,[41]=175,[79]=91},[74]={[6]=93,[71]=96},[75]={[21]=70,[70]=77},[76]={[11]=285,[13]=159,[17]=93,[68]=139},
+  [77]={[22]=114,[25]=79,[30]=125},[79]={[39]=103,[40]=113,[72]=100,[73]=94},[80]={[25]=68,[32]=105,[64]=132},[559]={[3242]=62},
+  [3203]={[17]=328,[21]=120,[56]=154,[70]=133},[3242]={[52]=125,[53]=132,[559]=62},[3276]={[5]=131,[8]=173,[71]=123},
+}
+-- /TAXI
+local legs, ways = nil, {}
+local function Legs() -- your side's points only
+  if not legs then
+    legs = {}
+    for a, t in pairs(TAXI_LEGS) do
+      if Friendly(TAXI_POINTS[a][2]) then
+        legs[a] = {}
+        for b, secs in pairs(t) do if Friendly(TAXI_POINTS[b][2]) then legs[a][b] = secs end end
+      end
+    end
+  end
+  return legs
+end
+-- the seconds from a point to every other by the shortest way (the one the game takes); known = { [point] = true }: only by way of those
+local function From(a, known)
+  local L, secs, done = Legs(), { [a] = 0 }, {}
+  while true do
+    local i, d
+    for k, v in pairs(secs) do if not done[k] and (not d or v < d) then i, d = k, v end end
+    if not i then return secs end
+    done[i] = true
+    for b, t in pairs(L[i] or {}) do
+      if (not known or known[b]) and (not secs[b] or d + t < secs[b]) then secs[b] = d + t end
+    end
+  end
+end
+-- which of the game's points a flight master stands at: the nearest of your side's
+function T.FlightPoint(f)
+  local wx, wy, inst = f.wx, f.wy, f.inst
+  if not wx then wx, wy, inst = World(f.m, f.x, f.y) end
+  if not wx then return nil end
+  local best, bd
+  for id, p in pairs(TAXI_POINTS) do
+    if p[3] == inst and Friendly(p[2]) then
+      local d = (p[4] - wx) ^ 2 + (p[5] - wy) ^ 2
+      if d < 200 ^ 2 and (not bd or d < bd) then best, bd = id, d end
+    end
+  end
+  return best
+end
+function T.PointName(id) return TAXI_POINTS[id] and TAXI_POINTS[id][1] end
+-- seconds in the air between two flight masters with every point known; nil, true = the game has no way to fly it; nil = not in its tables
+local pointOf = {}
+function T.FlySecs(x, y)
+  local a, b = pointOf[x], pointOf[y]
+  if a == nil then a = T.FlightPoint(x) or false pointOf[x] = a end
+  if b == nil then b = T.FlightPoint(y) or false pointOf[y] = b end
+  if not (a and b) then return nil end
+  ways[a] = ways[a] or From(a)
+  return ways[a][b], ways[a][b] == nil
+end
+
+-- The open flight map: the point's number in the game's tables, by its name (or by the game's own list, in other languages)
+local function PointAt(i, list)
+  local name = TaxiNodeName(i)
+  for id, p in pairs(TAXI_POINTS) do if p[1] == name and Friendly(p[2]) then return id end end
+  for _, n in ipairs(list) do if n.slotIndex == i and TAXI_POINTS[n.nodeID] then return n.nodeID end end
+end
+local function MapList()
+  local m, seen = C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player"), {}
+  while m and m ~= 0 and not seen[m] do
+    seen[m] = true
+    local ok, nodes = pcall(function() return C_TaxiMap.GetAllTaxiNodes(m) end)
+    if ok and type(nodes) == "table" and #nodes > 0 then return nodes end
+    local info = C_Map.GetMapInfo and C_Map.GetMapInfo(m)
+    m = info and info.parentMapID
+  end
+  return {}
+end
+-- Point i on the open flight map -> seconds in the air from here, and the flight's own name (every stop it passes); nil when it can't be
+-- flown to or isn't known. The game says which stops it goes by; a flight you've timed yourself wins over the tables (a patch can change them).
+function T.MapFlight(i)
+  if not (TaxiNodeGetType and TaxiNodeName and TaxiNodeGetType(i) == "REACHABLE") then return nil end
+  local list, L, secs, names = MapList(), Legs(), 0, {}
+  local hops = GetNumRoutes and TaxiGetNodeSlot and tonumber(GetNumRoutes(i)) or 0
+  for k = 1, hops do
+    local s, d = TaxiGetNodeSlot(i, k, true), TaxiGetNodeSlot(i, k, false)
+    local a, b = s and PointAt(s, list), d and PointAt(d, list)
+    secs = secs and a and b and L[a] and L[a][b] and secs + L[a][b] or nil
+    if k == 1 then names[1] = s and TaxiNodeName(s) or "?" end
+    names[#names + 1] = d and TaxiNodeName(d) or "?"
+  end
+  if hops == 0 or not secs then -- no stops told: the shortest way by the points this map reaches
+    local here, known = nil, {}
+    for k = 1, NumTaxiNodes() do
+      local kind = TaxiNodeGetType(k)
+      local id = (kind == "CURRENT" or kind == "REACHABLE") and PointAt(k, list)
+      if id then known[id] = true end
+      if kind == "CURRENT" then here = id names[1] = names[1] or TaxiNodeName(k) end
+    end
+    local to = PointAt(i, list)
+    secs = here and to and From(here, known)[to] or nil
+    if hops == 0 then names[2] = TaxiNodeName(i) end
+  end
+  local key = table.concat(names, " > ")
+  local own = type(NS.db.flown) == "table" and NS.db.flown[key]
+  if type(own) == "number" and own > 5 and (not secs or math.abs(own - secs) > math.max(5, secs * 0.05)) then secs = own end
+  return secs, key
+end
+-- Your own flights are timed, from leaving the ground to standing on it again
+local air
+local function Watch(f)
+  if air ~= f then return end
+  local up, now = UnitOnTaxi and UnitOnTaxi("player"), GetTime()
+  if up and not f.at then f.at = now end
+  if f.at and not up then
+    air = nil
+    local secs = now - f.at
+    if secs > 5 and secs < 3600 then
+      NS.db.flown = type(NS.db.flown) == "table" and NS.db.flown or {}
+      NS.db.flown[f.key] = math.floor(secs + 0.5)
+    end
+    return
+  end
+  if not f.at and now - f.asked > 10 then air = nil return end -- (it didn't take off: no money, or too far away)
+  C_Timer.After(0.25, function() Watch(f) end)
+end
+function T.Took(i)
+  local _, key = T.MapFlight(i)
+  air = key and { key = key, asked = GetTime() } or nil
+  if air then Watch(air) end
+end
+
 local function SeedFlights()
   local list = type(_G.MAUTTAB) == "table" and type(_G.MAUTTAB.flightKnowledge) == "table" and UnitGUID
     and _G.MAUTTAB.flightKnowledge[UnitGUID("player") or ""]
@@ -1280,6 +1468,7 @@ end
 
 -- Can the game fly you between two of your flight points? Yes, unless a flight map you opened showed them apart (one
 -- reachable, the other known but not) and no later map joined them (learning a point in between links both sides).
+-- A second true = a map you opened showed it, so it isn't only a guess.
 local function Linker()
   local R = type(NS.cdb.reach) == "table" and NS.cdb.reach or nil
   if not R or next(R) == nil then return function() return true end end
@@ -1300,7 +1489,7 @@ local function Linker()
   return function(x, y)
     local a, b = Flights()[FlightKey(x)], Flights()[FlightKey(y)]
     if not (a and b) or a == b then return true end
-    if up[a] and up[b] and Find(a) == Find(b) then return true end
+    if up[a] and up[b] and Find(a) == Find(b) then return true, true end
     for _, e in ipairs(sets) do
       if (e.r[a] and e.u[b]) or (e.r[b] and e.u[a]) then return false end
     end
@@ -1375,14 +1564,27 @@ local function Hubs(inst, yield)
   if h.flights >= 2 then
     local F, nxt = {}, {}
     local Linked = Linker()
+    local point, known, air = {}, {}, {}
+    for a = 1, N do
+      local n = h.list[a]
+      point[a] = n.kind == "flight" and T.FlightPoint(n) or nil
+      if point[a] and not new[n] then known[point[a]] = true end
+    end
+    for a = 1, N do if point[a] then air[a] = From(point[a], known) end end
+    yield()
     for a = 1, N do
       F[a], nxt[a] = {}, {}
       for b = 1, N do
         F[a][b], nxt[a][b] = W[a][b], b
         local x, y = h.list[a], h.list[b]
-        if a ~= b and x.kind == "flight" and y.kind == "flight" and not new[y] and Linked(x, y) then
-          local v = Dist(x, y) * AIR / FLY + FLY_STOP
-          if v < F[a][b] then F[a][b] = v end
+        if a ~= b and x.kind == "flight" and y.kind == "flight" and not new[y] then
+          local can, seen = Linked(x, y)
+          local secs = air[a] and point[b] and air[a][point[b]]
+          -- (the game's tables have no way to fly it by the points you know: only a flight map that showed it counts)
+          if can and (secs or seen or not (point[a] and point[b])) then
+            local v = (secs or Dist(x, y) * AIR / FLY) + FLY_STOP
+            if v < F[a][b] then F[a][b] = v end
+          end
         end
       end
     end
@@ -1572,8 +1774,13 @@ end
 -- the map library can change maps on zone changes; rebuild the graph when the faction data could differ
 function T:Init()
   NS.On("PLAYER_ENTERING_WORLD", function()
-    graph, points = nil, nil
+    graph, points, legs, ways, pointOf = nil, nil, nil, {}, {}
     C_Timer.After(6, function() NS.Safe("flight paths", SeedFlights) end)
   end)
   NS.On("TAXIMAP_OPENED", function() C_Timer.After(0.3, function() NS.Safe("flight paths", T.LearnFlights) end) end)
+  if hooksecurefunc then
+    if type(TakeTaxiNode) == "function" then hooksecurefunc("TakeTaxiNode", function(i) NS.Safe("flight timer", T.Took, i) end) end
+    -- (getting off early: that flight's time is no use)
+    if type(TaxiRequestEarlyLanding) == "function" then hooksecurefunc("TaxiRequestEarlyLanding", function() air = nil end) end
+  end
 end

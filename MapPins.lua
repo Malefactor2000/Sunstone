@@ -71,7 +71,7 @@ function Mp.NewPin()
       Mp.Right(d)
       return
     end
-    NS.Arrow.Go(d.m, d.x / 100, d.y / 100, d.t)
+    NS.Arrow.Go(d.m, d.x / 100, d.y / 100, d.t, d.hunt)
     NS.Print("arrow set to " .. d.t .. ".")
   end)
   return p
@@ -586,6 +586,8 @@ local function AllRow(t, keys)
 end
 function Mp.Page()
   local rows = {}
+  local hunt = NS.Hunt and NS.Hunt.Row()
+  if hunt then rows[#rows + 1] = hunt end
   rows[#rows + 1] = { h = "Places" }
   for _, l in ipairs(Mp.LAYERS) do
     local r = Toggle(l[1], l[2], l[3])

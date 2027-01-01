@@ -1047,6 +1047,9 @@ local function AddGearList(found, class, level)
       if r.i and r.lv and (not r.sd or r.sd == NS.Engine.Side()) then Add(r.i, r.lv) end
     end
   end
+  -- Forever's own gear from creatures outside dungeons (rares), as players report it
+  local Csrc = _G.SunstoneCollect
+  for id in pairs(type(Csrc) == "table" and type(Csrc.said) == "table" and Csrc.said or {}) do Add(id, level) end
   for id, l in pairs(D.loot) do
     local dg = D.dungeons[l[1][1]]
     if dg and dg[2] <= level + 4 and dg[3] >= level - 8 then Add(id, level) end

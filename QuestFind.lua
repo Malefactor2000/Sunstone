@@ -703,6 +703,7 @@ function QF.ObjectPage(o)
   local ok, words = ObjectState(o)
   rows[1] = { t = o[6] .. ".", d = words, i = item, still = true, ring = ok and "good" or nil }
   if o.note then rows[#rows + 1] = { t = o.note, still = true, dim = true } end
+  if o.bp and NS.Professions and NS.Professions.BenchBuy then rows[#rows + 1] = { t = "To use one", i = item, d = NS.Professions.BenchBuy(o), key = "objbuy" } end
   rows[#rows + 1] = { h = "How to learn it" }
   if o.bp then
     rows[#rows + 1] = { t = "Blueprint: " .. ItemName(o.bp):gsub("^Blueprint: ", ""), i = o.bp, d = "Dropped by " .. (function() local l = {} for _, f in ipairs(o.from) do l[#l + 1] = f[1] .. " in " .. f[2] end return table.concat(l, "; ") end)() .. ", or bought from a player. How often it drops isn't known." }

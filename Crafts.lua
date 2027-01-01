@@ -249,7 +249,7 @@ function K.ListRows()
     local r = e.r
     local skill = E.Skill(r.prof)
     local note = P.Known(r) and "" or not skill and ("You don't have " .. r.prof .. ".") or skill < (r.k or 0) and string.format("Needs %s %d.", r.prof, r.k) or "You haven't learned it yet."
-    rows[#rows + 1] = { t = string.format("%dx %s", e.n, r.n), i = r.i, tex = not r.i and I .. "INV_Scroll_03" or nil, q = r.q, d = (r.prof .. (note ~= "" and (". " .. note) or "")), key = "list" .. r.s,
+    rows[#rows + 1] = { t = string.format("%dx %s", e.n, r.n), i = r.i, tex = not r.i and I .. "INV_Scroll_03" or nil, q = r.q, d = (r.prof .. (note ~= "" and (". " .. note) or "")) .. (P.Bench(r) and ("\nMade at " .. P.BenchText(P.Bench(r)) .. ", not at an ordinary spot.") or ""), key = "list" .. r.s,
                         page = function() return P.RecipePage(r) end, actLabel = "+1", act = function() K.Add(r.s, 1) end, act2Label = "-1", act2 = function() K.Add(r.s, -1) end }
   end
   local need, mid = K.Needs(list, true)
@@ -310,6 +310,7 @@ local function Plannable(r)
   if r.cd or not r.k or not r.x then return nil end
   if r.sd and r.sd ~= E.Side() then return nil end
   if P.Known(r) or r.st then return 0, "known", 0 end
+  if not E.SpecOK(r) then return nil end -- (a specialization you don't have)
   if not r.ri then
     local t, fee = E.Teacher(r.prof, r.s)
     if r.tr and not fee then fee = r.tr > 1 and r.tr or ((r.k or 0) < 100 and 500 or 2000) end -- (not seen: what trainers ask for the ones like it)
@@ -553,6 +554,7 @@ function K.PlanRows(prof, info, rows)
     list[#list + 1] = { r = r, n = g.n }
     local d = P.Known(r) and "You know it." or r.st and "Known from the start." or g.fee == 0 and "Already learned in this plan."
       or ((HOW[g.how] or "Learn it") .. (g.fee > 0 and (", " .. NS.Money(g.fee)) or "") .. ".")
+    if P.Bench(r) then d = d .. " Made at " .. P.BenchText(P.Bench(r)) .. " (open it for how to get one)." end
     if g.rough then d = d .. " |cff8f7d68A material is only guessed at.|r" end
     local alts = {}
     for k = 1, min(2, #g.alts) do
@@ -633,7 +635,7 @@ function K.Profit(prof)
   local A = NS.Auction
   for _, r in ipairs(E.Data().recipes[prof] or {}) do
     r.prof = prof
-    if r.i and (not r.sd or r.sd == E.Side()) and (P.Known(r) or r.st or not skill or (skill >= (r.k or 0) and not r.ri)) then
+    if r.i and (not r.sd or r.sd == E.Side()) and (P.Known(r) or r.st or not skill or (skill >= (r.k or 0) and not r.ri and E.SpecOK(r))) then
       local cost, rough = K.Cost(r, memo)
       if not cost or rough then
         unpriced = unpriced + 1

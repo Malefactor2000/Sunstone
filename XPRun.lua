@@ -36,6 +36,36 @@ function X.Never(qid) return List(Cfg().noPick)[qid] == true end
 local function Done(qid) return C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted and C_QuestLog.IsQuestFlaggedCompleted(qid) end
 local function LogIds() local out = {} for _, q in ipairs(R.Quests()) do out[q.id] = q end return out end
 
+-- Switched on long ago, and outgrown since: two levels on, one that's well below you is judged like any other again. Without this, "Go" on a quest hub
+-- at level 16 still sent a level 22 to Kolkar Leaders and Centaur Bracers, ahead of everything else and with no XP for the kills (the user,
+-- 1 January 2027). One you switched on by itself holds longer, and for as long as it gives you an upgrade.
+X.LAPSE, X.BELOW, X.BELOWOWN = 2, 3, 5
+local function Unwant(qid) for _, key in ipairs({ "wantPick", "wantAt", "wantL", "wantHub" }) do if type(Cfg()[key]) == "table" then Cfg()[key][qid] = nil end end end
+function X.Lapse()
+  local L, gone = UnitLevel("player") or 1, {}
+  if type(Cfg().wantPick) ~= "table" or L >= 60 then return gone end
+  for qid in pairs(Cfg().wantPick) do
+    local since, lvl = List(Cfg().wantL)[qid], E.QuestLevel(qid) or 0
+    local mine = since ~= nil and not List(Cfg().wantHub)[qid] -- (from before the level was kept: nobody knows)
+    if lvl > 0 and (not since or L - since >= X.LAPSE) and L - lvl >= (mine and X.BELOWOWN or X.BELOW) then
+      local w = mine and X.Worth(qid, 0) or {}
+      if not w.up then gone[#gone + 1] = qid end
+    end
+  end
+  if #gone == 0 then return gone end
+  table.sort(gone)
+  local names = {}
+  for _, qid in ipairs(gone) do Unwant(qid) if not Done(qid) and not LogIds()[qid] then names[#names + 1] = E.QuestName(qid) end end
+  if #names > 0 then
+    local more = #names - 4
+    NS.Print(string.format("%d quest%s you switched on a while ago (a quest hub's Go counts) %s well below your level now, so the route stops going out of its way for %s: %s%s. Switch one on again to do it anyway.",
+      #names, #names == 1 and "" or "s", #names == 1 and "is" or "are", #names == 1 and "it" or "them", table.concat(names, ", ", 1, math.min(4, #names)), more > 0 and string.format(" and %d more", more) or ""))
+  end
+  R.sig = nil
+  if Cfg().enabled then R.Compute(true) end
+  return gone
+end
+
 -- The quests to pick up now: the ones you switched on yourself, then the run's own. Never one that's in the log or done.
 function X.List()
   local out, seen, log = {}, {}, LogIds()
@@ -135,6 +165,7 @@ local function KillRate()
 end
 
 function X.Choose(afresh)
+  X.Lapse()
   if not X.On() or X.Busy() or Guided() then return end
   if not Fresh() then
     E.FindQuests(function(res)
@@ -175,8 +206,8 @@ function X.Choose(afresh)
         local nodes = Nodes(r.id)
         if nodes then
           local kills = 0
-          for _, nd in ipairs(nodes) do kills = kills + (nd.kills or 0) end
-          local c = { id = r.id, nodes = nodes, xp = (r.worth or r.xp) + kills * E.KillXP(L, math.min(L, r.level)), quest = r.xp }
+          for _, nd in ipairs(nodes) do kills = kills + (nd.kills or 0) * E.KillXP(L, math.min(L, nd.ml or r.level)) end
+          local c = { id = r.id, nodes = nodes, xp = (r.worth or r.xp) + kills, quest = r.xp }
           cands[#cands + 1] = c
           byId[r.id] = c
         end
@@ -395,14 +426,14 @@ end
 local function OnRound(qid, here)
   local stops = R.stops or {}
   if #stops == 0 or not here then return nil end
-  local with, without, work, kills, mine = 0, 0, 0, 0, false
+  local with, without, work, kills, mine = 0, 0, 0, 0, false -- (kills: the XP of them, by the creatures' own level)
   local a, b = here, here
   for _, s in ipairs(stops) do
     local q = s.node.quest
     with = with + Walk(a, s); a = s
     if type(q) == "table" and q.id == qid and s.node.kind ~= "sell" and s.node.kind ~= "travel" then
       mine, work = true, work + (s.node.work or 0)
-      kills = kills + (s.node.kills or 0)
+      kills = kills + (s.node.kills or 0) * E.KillXP(UnitLevel("player") or 1, math.min(UnitLevel("player") or 1, s.node.ml or s.node.ql or 60))
     else
       without = without + Walk(b, s); b = s
     end
@@ -437,11 +468,52 @@ local function Comma(n)
 end
 local function Money(c) return NS.Money and NS.Money(math.floor((c or 0) + 0.5)) or tostring(c) end
 
+-- With the leveling guide on, by its plan instead: what the plan never comes back to is to go even with room in the log, and each says why. What only
+-- may be in the way (soft) stays unless you say Drop, or your log is nearly full.
+X.NEARLY = 0.5 -- a quest with less than this left to do is kept unless you say so
+function X.JudgeGuided(now)
+  local Lg = NS.LevelGuide
+  if not Lg.Now() then return X.judged or {} end -- (between two steps: as it was)
+  local keep, group = Set("keep"), Set("dropGroup")
+  local log, inLog, out, tight = R.Quests(), {}, {}, not X.Room()
+  for _, q in ipairs(log) do inLog[q.id] = true end
+  for id in pairs(keep) do if not inLog[id] then keep[id] = nil end end
+  for id in pairs(group) do if not inLog[id] then group[id] = nil end end
+  for _, q in ipairs(log) do
+    local id, why, kind, soft = q.id, nil, nil, nil
+    if q.failed then why, kind = "Failed: it can only be abandoned now (and taken again, if its giver offers it).", "failed"
+    elseif not (q.complete or (R.Finished and R.Finished(q))) and not Special(id) and not X.Want(id) then
+      why, kind, soft = Lg.Outlived(id, q)
+      local w = why and X.Worth(id, 0)
+      if why then
+        local left, leads, _, _, item = Progress(q), Lg.LeadsTo(id), E.QuestStart(id)
+        if w.up then why, soft = why .. " But it gives you an upgrade: " .. (w.up.name or "?") .. ".", true
+        elseif leads then why, soft = why .. " But it leads to " .. leads .. ".", true end
+        if type(item) == "number" then why, soft = why .. " Something you looted started it, so you may not be able to get it again.", true end
+        if left < 1 then why = why .. string.format(" You've done %d%% of it.", math.floor((1 - left) * 100 + 0.5)) end
+        if left < X.NEARLY then soft = true end
+      end
+    end
+    if why then
+      local drop
+      if soft then drop = group[id] == true or tight and not keep[id] and kind ~= "group" else drop = not keep[id] end
+      out[#out + 1] = { id = id, title = q.title or E.QuestName(id), level = q.level, why = why, kind = kind, drop = drop, kept = not drop, soft = soft }
+    end
+  end
+  table.sort(out, function(a, b)
+    if a.drop ~= b.drop then return a.drop end
+    return (a.title or "") < (b.title or "")
+  end)
+  X.judged, X.judgedAt = out, now + 8 -- (the plan changes with your steps, not by the second)
+  return out
+end
+
 -- -> list of { id, title, level, why, kind = "slow" | "low" | "far" | "crowd" | "failed" | "group", drop = true when it's to go,
 --              wait = it stays in the log, off the round: there's room, kept = you said keep, xp, mins }
 function X.Judge()
   local now = GetTime()
   if X.judged and now - (X.judgedAt or 0) < 2 then return X.judged end
+  if Guided() then return X.JudgeGuided(now) end
   local L = UnitLevel("player") or 1
   local here = R.HereNow and R.HereNow()
   local c = E.cache.xp
@@ -475,7 +547,7 @@ function X.Judge()
         overseas = Overseas(qid)
         if overseas then mins = mins + X.OVERSEAS end
       end
-      local killXP = (kills or 0) * E.KillXP(L, math.min(L, q.level or L))
+      local killXP = kills or 0
       w = X.Worth(qid, xp + killXP, v.money)
       local lvl = tonumber(q.level) or E.QuestLevel(qid)
       do
@@ -523,7 +595,10 @@ function X.Dropping(qid) -- -> to go / it can wait
   return false
 end
 function X.KeepToggle(e)
-  if e.kind == "group" then Set("dropGroup")[e.id] = not e.drop or nil
+  if e.soft then
+    Set("dropGroup")[e.id] = not e.drop or nil
+    Set("keep")[e.id] = e.drop or nil
+  elseif e.kind == "group" then Set("dropGroup")[e.id] = not e.drop or nil
   else Set("keep")[e.id] = (e.drop or e.wait) or nil end
   X.judged = nil
   X.Again(1)
@@ -552,7 +627,7 @@ function X.Abandon(ids)
       if ok and did then
         n = n + 1
         if not log[qid].failed then Set("noPick")[qid] = true end -- (the run won't send you back for it; a failed one can be taken again)
-        Set("wantPick")[qid] = nil
+        Unwant(qid)
       end
     end
   end
@@ -571,13 +646,26 @@ function X.Abandon(ids)
   end)
   return n
 end
+X.KINDS = { failed = "failed", low = "outgrown", far = "off your plan", slow = "slow for what it pays", crowd = "taking room", group = "elite" }
+-- A level up with the guide on: said once there are a few more to abandon than the last time it was said
+function X.TellDrops()
+  if not Guided() or (InCombatLockdown and InCombatLockdown()) then return end
+  X.judged = nil
+  local drops, names = X.Drops(), {}
+  local told = math.min(tonumber(Cfg().dropsTold) or 0, #drops)
+  Cfg().dropsTold = told
+  if #drops < told + 3 then return end
+  Cfg().dropsTold = #drops
+  for k = 1, math.min(3, #drops) do names[k] = drops[k].title end
+  NS.Print(string.format("your plan has no more use for %d quests in your log (%s%s). XP & Route says why for each, and can abandon them.", #drops, table.concat(names, ", "), #drops > 3 and ", ..." or ""))
+end
 function X.ConfirmAbandon(list)
   list = list or X.Drops()
   if #list == 0 then return end
   local names, ids = {}, {}
   for i, e in ipairs(list) do
     ids[#ids + 1] = e.id
-    if i <= 12 then names[#names + 1] = e.title or ("quest " .. e.id) end
+    if i <= 12 then names[#names + 1] = (e.title or ("quest " .. e.id)) .. (X.KINDS[e.kind] and " (" .. X.KINDS[e.kind] .. ")" or "") end
   end
   if #list > 12 then names[#names + 1] = string.format("and %d more", #list - 12) end
   local text = string.format("Abandon %d quest%s? What you've done on them and their quest items are lost.\n\n%s", #list, #list == 1 and "" or "s",
@@ -594,7 +682,6 @@ function X.ConfirmAbandon(list)
   StaticPopup_Show("SUNSTONE_ABANDON", text, nil, ids)
 end
 
-local WHY = { failed = "failed", low = "far below you", slow = "slow for what it pays", crowd = "taking room from better ones", group = "elite" }
 local function Waits() local out = {} for _, e in ipairs(X.Judge()) do if e.wait then out[#out + 1] = e end end return out end
 X.Waits = Waits
 function X.DropRow()
@@ -606,6 +693,7 @@ function X.DropRow()
   for i, e in ipairs(show) do if i <= 4 then names[#names + 1] = e.title end end
   if #show > 4 then names[#names + 1] = string.format("%d more", #show - 4) end
   local d
+  if Guided() then return X.GuidedRow(all, drops, names) end
   if #drops > 0 then
     d = table.concat(names, ", ") .. (LogRoom() > X.SPARE and ". Failed, or marked Drop by you." or ". Your log is nearly full, and these pay little for the time they take, are far below you or failed.")
       .. " Abandon drops them from your log (it asks first)."
@@ -619,13 +707,29 @@ function X.DropRow()
            key = "xpdrop", tex = I .. "INV_Misc_Note_02", ring = #drops > 0 and "warn" or "good", d = d, page = X.DropPage,
            actLabel = #drops > 0 and "Abandon" or nil, act = #drops > 0 and function() X.ConfirmAbandon(drops) end or nil }
 end
+-- The same with the leveling guide on
+local KIND = { { "failed", "failed" }, { "low", "outgrown" }, { "far", "far off your plan" }, { "slow", "slow for what they pay" }, { "group", "elite" } }
+function X.GuidedRow(all, drops, names)
+  local n, bits = {}, {}
+  for _, e in ipairs(drops) do n[e.kind] = (n[e.kind] or 0) + 1 end
+  for _, k in ipairs(KIND) do if n[k[1]] then bits[#bits + 1] = n[k[1]] .. " " .. k[2] end end
+  if #drops == 0 then
+    return { t = string.format("%d quest%s you could abandon", #all, #all == 1 and "" or "s"), key = "xpdrop", tex = I .. "INV_Misc_Note_02", ring = "good", dim = true, page = X.DropPage,
+             d = "Not on your plan, but marked Keep. The list says what speaks for and against each one." }
+  end
+  return { t = string.format("%d quest%s to abandon", #drops, #drops == 1 and "" or "s"), key = "xpdrop", tex = I .. "INV_Misc_Note_02", ring = "warn", page = X.DropPage,
+           d = "Your plan has no more use for " .. table.concat(names, ", ") .. " (" .. table.concat(bits, ", ") .. "). Click here for the reason for each. Abandon drops them from your log (it asks first).",
+           actLabel = "Abandon", act = function() X.ConfirmAbandon(drops) end }
+end
 function X.DropPage()
   local all, rows = X.Judge(), {}
   local drops = X.Drops()
   local waits = Waits()
+  local guided = Guided()
   rows[1] = { t = #drops > 0 and string.format("Abandon %d quest%s", #drops, #drops == 1 and "" or "s") or "Nothing to drop", still = true,
               tex = I .. "INV_Misc_Note_02", ring = #drops > 0 and "warn" or "good",
               d = #drops > 0 and "The ones marked Drop below. The game asks you to say yes first, and Sunstone won't send you back for them." 
+                or guided and "Nothing below is marked Drop. Click Keep on one to mark it."
                 or #waits > 0 and string.format("Your log has room for %d more quests. The ones marked Waits stay in it, off the round, until they pay or you're done with them.", LogRoom())
                 or "Every quest below is marked Keep.",
               actLabel = #drops > 0 and "Abandon" or nil, act = #drops > 0 and function() X.ConfirmAbandon(drops) end or nil }
@@ -635,12 +739,16 @@ function X.DropPage()
                         page = NS.QuestFind and function() return NS.QuestFind.Page(e.id) end or nil }
   end
   rows[#rows + 1] = { t = "How it's judged", dim = true, still = true,
-    d = "What a quest still pays (its XP, plus its gold and gear counted as XP; see How quests are chosen on the XP run's page) against the minutes it still "
+    d = guided and "By the leveling guide's plan. Whatever a step of it uses stays off this list, and so do class and profession quests, finished ones, "
+      .. "ones too hard for you yet and ones you switched on yourself. Of the rest, those marked Drop are " .. NS.LevelGuide.FARBELOW .. " or more levels below you, for a dungeon you've outgrown, "
+      .. "or slow for what they pay. Marked Keep to begin with: ones that still pay but are off your plan's way, more than half done, started by something you looted, "
+      .. "or with a reward you'd want, their own or a later one's. Those go to Drop when your log is nearly full."
+      or "What a quest still pays (its XP, plus its gold and gear counted as XP; see How quests are chosen on the XP run's page) against the minutes it still "
       .. "takes: the extra time on your round if it's on it, else the way there and back. Under half of what killing creatures your level pays in that time, it isn't "
       .. "worth doing now. Neither are quests " .. X.LOW .. " or more levels below you. They stay in your log, off the round: it holds " .. X.LOG .. ". Only with " .. X.SPARE
       .. " slots or fewer left are they marked Drop, and failed ones always are. Keep puts one back on the round. Elite ones are listed but kept unless you say Drop. Class and "
       .. "profession quests, ones with a gear upgrade, finished ones and the one you're routing alone are never on this list." }
-  return { title = #drops > 0 and "Quests to drop" or "Quests that can wait", icon = I .. "INV_Misc_Note_02", rows = rows, sub = "Click a quest's button to change it; Abandon asks first" }
+  return { title = guided and "Quests to abandon" or #drops > 0 and "Quests to drop" or "Quests that can wait", icon = I .. "INV_Misc_Note_02", rows = rows, sub = "Click a quest's button to change it; Abandon asks first" }
 end
 
 ---------------------------------------------------------------------------
@@ -707,6 +815,7 @@ function X.GoHub(h)
     n = n + 1
     want[r.id] = true
     Set("wantAt")[r.id] = time()
+    Set("wantL")[r.id], Set("wantHub")[r.id] = UnitLevel("player") or 1, true
     Set("noPick")[r.id] = nil
   end
   if not Cfg().enabled then R.Enable(true) else R.sig = nil; R.Compute(true); R.UpdatePanel() end
@@ -775,16 +884,17 @@ function X.Add(qid) -- pick this one up, whether the run is on or not
   Set("noPick")[qid] = nil
   Set("wantPick")[qid] = true
   Set("wantAt")[qid] = time()
+  Set("wantL")[qid], Set("wantHub")[qid] = UnitLevel("player") or 1, nil
   if type(Cfg().off) == "table" then Cfg().off[qid] = nil end
   if not Cfg().enabled then R.Enable(true) else Changed() end
 end
 function X.Drop(qid)
-  Set("wantPick")[qid], Set("wantAt")[qid] = nil, nil
+  Unwant(qid)
   Set("noPick")[qid] = true
   Changed()
   if X.On() then X.Choose() end
 end
-function X.Reset() Cfg().noPick, Cfg().wantPick, Cfg().wantAt = nil, nil, nil; Changed(); X.Choose(true) end
+function X.Reset() local c = Cfg() c.noPick, c.wantPick, c.wantAt, c.wantL, c.wantHub = nil, nil, nil, nil, nil; Changed(); X.Choose(true) end
 
 ---------------------------------------------------------------------------
 -- What it comes to
@@ -794,7 +904,7 @@ function X.Totals() -- stops, minutes, quest XP, kill XP
   for _, s in ipairs(R.stops or {}) do
     local nd = s.node
     if nd.kind == "turnin" then xp = xp + (nd.xp or 0) end
-    if nd.kills then kills = kills + nd.kills * E.KillXP(L, math.min(L, nd.ql or L)) end
+    if nd.kills then kills = kills + nd.kills * E.KillXP(L, math.min(L, nd.ml or nd.ql or L)) end
   end
   return #(R.stops or {}), (R.eta or 0) / 60, xp, kills
 end
@@ -975,11 +1085,12 @@ function X:Init()
   NS.On("QUEST_ACCEPTED", function(a, b)
     local qid = (type(b) == "number" and b > 0) and b or a
     local want = Cfg().wantPick
-    if type(want) == "table" and type(qid) == "number" then want[qid] = nil end
+    if type(want) == "table" and type(qid) == "number" and want[qid] then Unwant(qid) end
   end)
   NS.On("QUEST_TURNED_IN", function() X.Again(5) end)
   NS.On("QUEST_REMOVED", function() X.Again(8) end)
-  NS.On("PLAYER_LEVEL_UP", function() X.Again(6, true) end)
+  NS.On("PLAYER_LEVEL_UP", function() X.Again(6, true) C_Timer.After(6, function() NS.Safe("switched on", X.Lapse) end) end)
+  C_Timer.After(12, function() NS.Safe("switched on", X.Lapse) end) -- (with the leveling guide on, X.Choose has nothing to do)
   C_Timer.NewTicker(20, function()
     if not (X.On() and Cfg().enabled) or X.Busy() or (InCombatLockdown and InCombatLockdown()) then return end
     local now = R.HereNow and R.HereNow()

@@ -469,7 +469,7 @@ local function LevelingRow()
   return { t = "How pets gain levels", still = true, tex = Icon("Ability_Hunter_BeastCall"),
            d = "Only from kills: quests and rested XP give your pet nothing. It gets about a quarter of your XP for each enemy you kill, and the enemy has to be "
              .. "green or higher to you" .. from .. ". One that's gray to you gives it nothing, even if it's a fair fight for the pet. It can't pass your own level.\n"
-             .. "So a pet far below you is slow to catch up. Tame close to your level, or take the low one out when a quest has you killing a lot of green enemies.\n"
+             .. "A pet a few levels below you catches up faster than that sounds: a level 23 hunter took one from 14 to 18 in under an hour of killing. Take the low one out when a quest has you killing a lot of green enemies.\n"
              .. "At level 60 you earn no XP yourself. Classic players say green enemies (about level 48 and up) still level a pet then; not confirmed on Forever yet." }
 end
 

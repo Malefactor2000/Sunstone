@@ -194,7 +194,8 @@ local function Travel(st, a, b)
           for _, g in ipairs(st.fp) do
             if g ~= f and g.inst == f.inst then
               local dx, dy = f.wx - g.wx, f.wy - g.wy
-              local t = w1 + sqrt(dx * dx + dy * dy) * 1.1 / 32 + 20
+              local secs, none = NS.Travel.FlySecs(f, g)
+              local t = none and w or w1 + (secs or sqrt(dx * dx + dy * dy) * 1.1 / 32) + 20
               if t < w then local w2 = Walked(g, b, st.L) t = t + w2 if t < w then w, foot = t, w1 + w2 end end
             end
           end
@@ -306,7 +307,10 @@ local function Fact(qid, classy)
       else
         f.O[#f.O + 1] = { c = Cands(nd, 4), work = nd.work or 0, kills = nd.kills }
         if nd.foe and (not f.foe or nd.foe > f.foe) then f.foe = nd.foe end
-        if nd.kills then f.kills = f.kills + nd.kills else f.work = f.work + (nd.work or 0) end
+        if nd.kills then
+          if nd.kills > 0 then f.ml = ((f.ml or 0) * f.kills + (nd.ml or lvl) * nd.kills) / (f.kills + nd.kills) end -- (the creatures' own level: a level 16 quest can be about level 12 ones, and they give no XP long before it does)
+          f.kills = f.kills + nd.kills
+        else f.work = f.work + (nd.work or 0) end
       end
     end
   end
@@ -536,7 +540,7 @@ local function Value(st, f)
   local L = st.L
   local xp = E.AdjustedXP(f.lvl, f.xp, L)
   local v = xp
-  if f.kills > 0 then v = v + f.kills * E.KillXP(L, f.lvl) * (f.slog and K.slog or 1) end
+  if f.kills > 0 then v = v + f.kills * E.KillXP(L, f.ml or f.lvl) * (f.slog and K.slog or 1) end
   if f.money > 0 and K.gold > 0 then
     local rate = K.gold * XPNEXT[min(59, L)] / XPNEXT[10] / max(1, (L / 10) ^ 2.6)
     v = v + f.money * rate * (st.owe > st.money and 1 or 0.3)
@@ -598,7 +602,7 @@ local function Insert(seq, f, st, fast, carried)
     for _, o in ipairs(f.O) do
       local p = Put(o.c, first)
       if p then ins[p][3] = o if p <= last then last = last + 1 else last = p end end
-      extra = extra + (o.kills and o.kills * KillSecs(st, f.lvl) or o.work) * left
+      extra = extra + (o.kills and o.kills * KillSecs(st, f.ml or f.lvl) or o.work) * left
     end
   end
   if not half then
@@ -631,7 +635,7 @@ function Lv.Extra(f, seq, L, pace, q)
   local e = ins[#ins]
   if e and e[1] == #seq then secs = secs + Leg(e[2], seq[#seq], Speed(L)) end -- (added at the end: the way back counts too)
   local left = q and (q.done and 0 or q.left or 1) or 1
-  return secs, E.AdjustedXP(f.lvl, f.xp, L) + f.kills * left * E.KillXP(L, f.lvl) * (f.slog and K.slog or 1) + (f.cls and K.class * XPNEXT[min(59, L)] or 0)
+  return secs, E.AdjustedXP(f.lvl, f.xp, L) + f.kills * left * E.KillXP(L, f.ml or f.lvl) * (f.slog and K.slog or 1) + (f.cls and K.class * XPNEXT[min(59, L)] or 0)
 end
 
 -- What's open around a place, and roughly what it's worth: enough to know which places to look at closely
@@ -645,7 +649,7 @@ local function Glance(st, h)
           out[#out + 1] = { f = f, v = val }
           if #out <= 24 then
             v = v + val
-            w = w + 60 + f.work + f.kills * KillSecs(st, f.lvl)
+            w = w + 60 + f.work + f.kills * KillSecs(st, f.ml or f.lvl)
           end
         end
       end
@@ -793,9 +797,9 @@ local function Play(st, r) -- the round is done: time, XP, levels, money
     if s.o then
       if s.o.kills then
         local k = s.o.kills * s.left
-        st.t = st.t + k * KillSecs(st, s.f.lvl)
+        st.t = st.t + k * KillSecs(st, s.f.ml or s.f.lvl)
         st.money = st.money + k * Coin(st.L)
-        Gain(st, k * E.KillXP(st.L, s.f.lvl))
+        Gain(st, k * E.KillXP(st.L, s.f.ml or s.f.lvl))
       else st.t = st.t + s.o.work * s.left end
     else
       st.t = st.t + 8
@@ -950,7 +954,7 @@ local function Choices(st, most, policy, only) -- only: one zone's places
       for _, c in ipairs(cands) do
         if c.carried then
           local q = type(c.carried) == "table" and not c.carried.done and (c.carried.left or 1) or 0
-          v, w = v + c.v, w + 60 + (c.f.work + c.f.kills * KillSecs(st, c.f.lvl)) * q
+          v, w = v + c.v, w + 60 + (c.f.work + c.f.kills * KillSecs(st, c.f.ml or c.f.lvl)) * q
         end
       end
       list[#list + 1] = { h = h, cands = cands, v = v, w = w }

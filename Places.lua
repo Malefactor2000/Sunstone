@@ -144,11 +144,11 @@ function Pl.Find(q, most)
 end
 
 -- The way to a spot: the arrow and the trail to it, and the route drawn on the map
-function Pl.Way(m, x, y, name) -- x, y: 0 to 1
+function Pl.Way(m, x, y, name, hunt) -- x, y: 0 to 1
   local V = NS.MapView
   local p = E.Point(m, x, y)
   if V and p then V.trip = { m = m, x = x, y = y, wx = p.wx, wy = p.wy, inst = p.inst, name = name } end
-  NS.Arrow.Go(m, x, y, name)
+  NS.Arrow.Go(m, x, y, name, hunt)
   if InCombatLockdown and InCombatLockdown() then
     NS.Print("the way to " .. name .. " is on your world map (the game doesn't let addons open it in combat).")
     return
@@ -218,6 +218,7 @@ local function BuildAll()
   for _, f in ipairs(List(D.factions)) do for _, it in ipairs(List(f.i)) do if type(it[1]) == "number" then Add("item", it[2], { id = it[1] }) end end end
   local camp = type(_G.SunstoneCamp) == "table" and SunstoneCamp or {}
   for _, o in ipairs(List(camp.objects)) do Add("item", o[4], { id = o[3] }) end
+  for id, u in pairs(Pl.USES) do Add("item", u.n, { id = id }) end
   if camp.banner then Add("item", camp.banner.name, { id = camp.banner.item }) end
   if camp.bag then Add("item", "Cozy Sleeping Bag", { id = camp.bag.item, also = "bedroll bed roll sleeping bag" }) end
   local own = NS.QuestDB and NS.QuestDB.own or {}
@@ -323,7 +324,11 @@ local function RowOf(e)
     if lv ~= "" then bits[1] = lv:gsub("^%l", string.upper) end
     if p then bits[#bits + 1] = E.Where(p) else bits[#bits + 1] = "Where isn't known (often inside a dungeon)" end
     local row = E.At({ t = e.name, d = table.concat(bits, "  ·  "), tex = I .. (k == "npc" and "Ability_Hunter_MarkedForDeath" or "INV_Box_01"), key = key }, p)
-    if p then row.actLabel, row.act = "Show the way", function() Pl.Way(p.m, p.x, p.y, e.name) end end
+    if p then row.actLabel, row.act = "Show the way", function()
+      local H = NS.Hunt -- (a creature: all its spots marked too)
+      if H and row.hunt and not H.Is(row.hunt) then H.Start(row.hunt) end
+      Pl.Way(p.m, p.x, p.y, e.name, row.hunt)
+    end end
     if k == "npc" and e.id > 0 and NS.Farm and NS.Farm.CreaturePage and E.Huntable(e.id) then row.page = function() return NS.Farm.CreaturePage(e.id) end end
     return row
   elseif k == "pet" or k == "mount" or k == "toy" then
@@ -466,8 +471,33 @@ end
 ---------------------------------------------------------------------------
 -- An item's page: what else there is to know about it
 ---------------------------------------------------------------------------
+-- Items with a use that neither their tooltip nor a quest tells you (found out by Forever's players): from = where you get it,
+-- why = what it's for, keep = the same in a few words (the tooltip), go = { label, map, x, y }. Nothing here is a quest item, so these also say "keep".
+Pl.USES = {
+  [276561] = { n = "Black Tome", from = "On a table behind Archmage Arugal, at the very end of Shadowfang Keep.",
+    why = "Use it next to the floating blue crystal in Ambermill's town hall, in Silverpine Forest. It becomes the Tome of Dalaran, which summons a hidden boss in the City of Dalaran.",
+    go = { "The crystal in Ambermill", 1421, 63.4, 64.3 }, next = 275989,
+    keep = "It becomes the Tome of Dalaran, which summons a hidden boss." },
+  [275989] = { n = "Tome of Dalaran", from = "The Black Tome, from the table behind Archmage Arugal in Shadowfang Keep, used at the blue crystal in Ambermill (Silverpine Forest 63.4, 64.3).",
+    why = "It summons a hidden boss, Lyn the Ignored, in the City of Dalaran (the dungeon, not the city outside). In the sewers, find the small round room with planks over the water and use the tome on the purple circle there. It isn't the circle where Atrexis the Grave Knight stands. The tome isn't used up, so you can do it every run (3 minutes between uses).",
+    boss = "Lyn the Ignored", keep = "It summons a hidden boss in the City of Dalaran, as often as you like." },
+}
 function Pl.ItemExtra(id)
   local rows = {}
+  local use = Pl.USES[id]
+  if use then
+    rows[1] = { h = "What it's for" }
+    rows[2] = { t = use.why, still = true, key = "iuse" }
+    if use.go then rows[#rows + 1] = Pl.PlaceRow(use.go[1], use.go[2], use.go[3], use.go[4], E.PlaceText and E.PlaceText({ m = use.go[2], x = use.go[3] / 100, y = use.go[4] / 100 }) or nil, "iusego") end
+    if use.next then rows[#rows + 1] = { t = Pl.USES[use.next].n, i = use.next, d = "What it becomes", key = "iusenext" } end
+    for _, d in ipairs(use.boss and List(_G.SunstoneDungeons and SunstoneDungeons.list) or {}) do
+      for _, b in ipairs(List(d.bosses)) do
+        if b.n == use.boss then
+          for _, l in ipairs(List(b.loot)) do rows[#rows + 1] = { t = l[2], i = l[1], d = b.n .. " drops it" .. (l[6] and string.format(" %d%% of the time", math.floor(l[6] + 0.5)) or ""), key = "iuseloot" .. l[1] } end
+        end
+      end
+    end
+  end
   local scroll = NS.Class and NS.Class.ScrollItemRow and NS.Class.ScrollItemRow(id)
   if scroll then rows[#rows + 1] = scroll end
   local function Head(h) rows[#rows + 1] = { h = h } end

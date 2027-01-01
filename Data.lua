@@ -3605,7 +3605,7 @@ D.recipes["Leatherworking"] = {
 {s=1255092,i=252513,n="Trapper's Leather Helm",k=130,y=130,g=130,x=130,q=3,lv=25,r={2319,12,4233,2,6470,3},ri=252815,rn="Pattern: Trapper's Leather Helm",cat="Leather Helmets",d={6243,12902,4830,4832,4829,7361},dn=27},
 {s=1255088,i=252515,n="Wisdom's Leather Helm",k=130,y=130,g=130,x=130,q=3,lv=25,r={2319,12,4233,2,5498,3},ri=252819,rn="Pattern: Wisdom's Leather Helm",cat="Leather Helmets",d={6243,12902,4830,4832,4829,7361},dn=28},
 {s=3772,i=4255,n="Green Leather Armor",k=130,y=150,g=160,x=170,q=2,lv=26,r={4234,9,2605,2,2321,4},ri=7613,rn="Pattern: Green Leather Armor",cat="Leather Chestguards",v={2679,2698},p=2000},
-{s=23399,i=18948,n="Barbaric Bracers",k=130,y=155,g=165,x=175,q=3,lv=27,r={4234,8,4236,2,5498,4,4461,1,5637,4},ri=18949,rn="Pattern: Barbaric Bracers",cat="Leather Bracers",v={4225,4589},p=2000},
+{s=23399,i=18948,n="Barbaric Bracers",k=130,y=155,g=165,x=175,q=3,lv=27,r={4234,8,4236,2,5498,4,4461,1,5637,4},ri=18949,rn="Pattern: Barbaric Bracers",cat="Leather Bracers",d={3919},dn=1},
 {s=1255095,i=252453,n="Forceful Heavy Armor Kit",k=135,y=155,g=165,x=175,q=2,lv=30,r={4265,1,11083,2,6662,2},ri=252812,rn="Pattern: Forceful Heavy Armor Kit",cat="Armor Kits",v={3005,4225,7854,8160},p=2000},
 {s=3774,i=4257,n="Green Leather Belt",k=135,y=155,g=165,x=175,q=2,lv=27,r={4236,1,4234,5,2321,1,2605,1,7071,1},cat="Leather Belts"},
 {s=7147,i=5962,n="Guardian Pants",k=135,y=155,g=165,x=175,q=2,lv=27,r={4234,12,4305,2,2321,2},cat="Leather Legguards"},
@@ -7964,3 +7964,37 @@ D.territory = {[1413]="H",[1420]="H",[1421]="H",[1429]="A",[1431]="A",[1432]="A"
 D.hub = {A={"Azeroth Commerce Authority",1433,10.5,72.7,"Marcy Baker",9.6,70.9},H={"Durotar Supply & Logistics",1413,42,34,"Dokimi",50,29}}
 D.favorPay = {{"First delivery quest","50 Favor","10+"},{"Apprentice (white)","5 Favor","10+"},{"Apprentice (green)","10 Favor + 5 SP","10+"},{"Journeyman (white)","10 Favor + 5 SP","10+"},{"Journeyman (green)","20 Favor + 10 SP","10+"},{"Expert","Varies","20+"},{"Artisan","Varies","35+"}}
 D.crateSteps = {"Loot a Waylaid Crate while questing (system starts around level 10).","Right-click it to reveal the shipment type and its acceptable material bundles.","Fill ONE complete bundle from the list; you do not need every listed option.","Turn the sealed crate in at your faction's supply representative.","Spend Merchant's Favor at the profession quartermasters on new recipes."}
+-- smelting (tools/addon_data/smelting.py)
+D.smelting = {
+{s=2657,i=2840,n="Copper Bar",k=1,sm="forge",tr=1,q=1,r={2770,1}},
+{s=2659,i=2841,n="Bronze Bar",k=65,sm="forge",tr=1,q=1,c=2,r={2840,1,3576,1}},
+{s=3304,i=3576,n="Tin Bar",k=65,sm="forge",tr=1,q=1,r={2771,1}},
+{s=2658,i=2842,n="Silver Bar",k=75,sm="forge",tr=1,q=1,r={2775,1}},
+{s=3307,i=3575,n="Iron Bar",k=125,sm="forge",tr=1,q=1,r={2772,1}},
+{s=3308,i=3577,n="Gold Bar",k=155,sm="forge",tr=1,q=1,r={2776,1}},
+{s=3569,i=3859,n="Steel Bar",k=165,sm="forge",tr=1,q=1,r={3575,1,3857,1}},
+{s=10097,i=3860,n="Mithril Bar",k=175,sm="forge",tr=1,q=1,r={3858,1}},
+{s=10098,i=6037,n="Truesilver Bar",k=230,sm="forge",tr=1,q=1,r={7911,1}},
+{s=14891,i=11371,n="Dark Iron Bar",k=230,sm="black",tr=1,q=1,r={11370,8},how="Who teaches it in Forever isn't recorded yet. In Classic it was a quest inside Blackrock Depths."},
+{s=16153,i=12359,n="Thorium Bar",k=250,sm="forge",tr=1,q=1,r={10620,1}},
+{s=1249637,i=249726,n="Azerothium Bar",k=275,sm="forge",tr=1,q=1,r={249426,2,3857,1},how="Who teaches it in Forever isn't recorded yet. It's new in Forever."},
+{s=22967,i=17771,n="Elementium Bar",k=300,sm="forge",tr=1,q=1,r={18562,1,12360,10,17010,1,18567,3},how="Who teaches it in Forever isn't recorded yet. In Classic it was learned inside Blackwing Lair."},
+{s=1306126,i=251291,n="Heavy Thorium Bar",k=300,sm="other",tr=1,q=1,r={248815,1},how="Who teaches it in Forever isn't recorded yet. It's new in Forever."},
+}
+for i, n in pairs({[3857]="Coal",[11370]="Dark Iron Ore",[11371]="Dark Iron Bar",[17771]="Elementium Bar",[18562]="Elementium Ore",[248815]="Heavy Thorium Ore",[249426]="Pitchblende",[249726]="Azerothium Bar",[251291]="Heavy Thorium Bar"}) do D.names[i] = D.names[i] or n end
+-- end of smelting
+-- specializations (tools/addon_data/specialists.py)
+D.specs = {
+[9787]={n="Weaponsmith",a="Weaponsmith",p="Blacksmithing",t={7231,7232,11146,11178},q={5284,5302}},
+[9788]={n="Armorsmith",a="Armorsmith",p="Blacksmithing",t={5164,7230,11177},q={5283,5301}},
+[10656]={n="Dragonscale Leatherworking",a="Dragonscale",p="Leatherworking",t={7866,7867},q={5141,5145}},
+[10658]={n="Elemental Leatherworking",a="Elemental",p="Leatherworking",t={7868,7869},q={5144,5146}},
+[10660]={n="Tribal Leatherworking",a="Tribal",p="Leatherworking",t={7870,7871},q={5143,5148}},
+[17039]={n="Master Swordsmith",a="Swordsmith",p="Blacksmithing",t={11193},q={},of=9787},
+[17040]={n="Master Hammersmith",a="Hammersmith",p="Blacksmithing",t={11191},q={},of=9787},
+[17041]={n="Master Axesmith",a="Axesmith",p="Blacksmithing",t={11192},q={},of=9787},
+[20219]={n="Gnomish Engineering",a="Gnomish",p="Engineering",t={7406,7944},q={3630,3632,3634,3635,3637,3641,3643}},
+[20222]={n="Goblin Engineering",a="Goblin",p="Engineering",t={8126,8738},q={3526,3629,3633,3639,4181}},
+}
+D.specOf = {[9954]=9788,[9974]=9788,[10003]=9787,[10007]=9787,[10011]=9787,[10015]=9787,[10619]=10656,[10621]=10660,[10630]=10658,[10632]=10658,[10650]=10656,[12715]=20222,[12716]=20222,[12718]=20222,[12754]=20222,[12755]=20222,[12758]=20222,[12759]=20219,[12760]=20222,[12897]=20219,[12899]=20219,[12902]=20219,[12903]=20219,[12905]=20219,[12906]=20219,[12907]=20219,[12908]=20222,[15292]=9787,[15294]=9787,[15296]=9788,[16650]=10660,[16655]=9788,[16660]=9788,[16661]=10658,[16667]=9788,[16724]=9788,[16728]=10660,[16729]=9788,[16741]=9788,[16742]=9788,[16744]=9788,[16745]=9788,[16746]=10658,[16970]=17041,[16973]=17040,[16978]=17039,[16983]=17040,[16985]=17039,[16988]=17040,[16990]=17039,[16991]=17041,[16992]=17039,[16993]=17040,[16994]=17041,[16995]=9787,[19050]=10656,[19053]=10660,[19054]=10656,[19059]=10658,[19060]=10656,[19061]=10658,[19062]=10660,[19063]=10660,[19066]=10660,[19067]=10658,[19068]=10660,[19073]=10660,[19074]=10660,[19076]=10658,[19077]=10656,[19078]=10658,[19079]=10658,[19080]=10660,[19081]=10660,[19084]=10660,[19085]=10656,[19086]=10660,[19087]=10660,[19089]=10656,[19090]=10658,[19094]=10656,[19095]=10658,[19097]=10660,[19101]=10658,[19104]=10660,[19107]=10656,[20853]=10660,[20854]=10658,[20855]=10656,[20872]=9788,[20873]=9788,[20874]=9788,[20876]=9788,[20890]=17039,[20897]=17041,[22926]=10656,[22927]=10660,[22928]=10658,[23078]=20222,[23096]=20219,[23129]=20219,[23636]=9788,[23637]=9788,[23638]=9787,[23639]=9787,[23650]=17040,[23652]=17039,[23653]=17041,[23708]=10656,[23709]=10660,[23710]=10658,[24399]=9788,[24654]=10656,[24655]=10656,[26279]=10658,[27829]=9788,[27830]=17040,[27832]=17039}
+-- end of specializations

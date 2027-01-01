@@ -2,8 +2,10 @@
 -- Classic's numbers from the CMaNGOS classic-db (GPL-3.0, https://github.com/cmangos/classic-db); Forever's may differ.
 -- mobs[npc] = { health, damage a second, coins (copper), creature type, loot table, skinning table, random greens }
 -- loot tables: { item, average number per corpse, ... }; sell = Classic's vendor price; hpRef[level] = { health, damage }
+-- several[quest item] = how many drop at a time, on average
 SunstoneMobs = {}
 local M = SunstoneMobs
+M.several = {[1532]=2,[4450]=3,[4506]=1.5,[5058]=2.25,[5085]=1.5,[5585]=2,[5884]=2,[5938]=1.5,[6838]=1.5,[6839]=2,[7131]=2,[7846]=1.5,[9309]=2.16,[9369]=1.25,[9460]=1.5,[9523]=2.03,[11129]=2.38,[11266]=1.83,[11269]=3.62,[11405]=2,[11467]=3.65,[11468]=1.56,[11725]=2.5,[13174]=1.88,[13853]=1.25,[16786]=1.64,[20613]=1.33,[22094]=1.5,[22435]=1.21}
 M.loot = {
 {13446,0.0132,3928,0.0066,1710,0.0066,929,0.0066},
 {5529,0.0989,2592,0.3661,887,0.1021,4306,0.0458,6530,0.267,2589,0.2378,4606,0.0473,929,0.0133,1205,0.0212,3385,0.0075},

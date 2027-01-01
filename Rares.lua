@@ -373,7 +373,7 @@ local function Row(npc, m)
   end
   local d = Kind(i) .. ". " .. (n == 1 and "One known spot." or (n .. " known places; the nearest is the one shown."))
   for _, x in ipairs({ StateLine(npc) or "", Kills(npc) or "" }) do if x ~= "" then d = d .. " " .. x end end
-  return { t = i.n, d = d, m = best.m, x = best.x / 100, y = best.y / 100, ring = Ra.State(npc) == "up" and "good" or nil, still = true }
+  return { t = i.n, d = d, m = best.m, x = best.x / 100, y = best.y / 100, ring = Ra.State(npc) == "up" and "good" or nil, still = true, hunt = npc }
 end
 function Ra.Page(m)
   local rows = {}

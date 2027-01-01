@@ -129,7 +129,7 @@ local function MakerOf(prof, id)
   if not prof then return nil end
   if not makers[prof] then
     makers[prof] = {}
-    for _, r in ipairs(E.Data().recipes[prof] or {}) do
+    for _, r in ipairs(E.Data().recipes[prof] or prof == "Mining" and E.Data().smelting or {}) do
       r.prof = prof
       if r.i and not makers[prof][r.i] then makers[prof][r.i] = r end
     end
@@ -138,6 +138,40 @@ local function MakerOf(prof, id)
 end
 P.MakerOf = MakerOf
 
+-- what a recipe is made at when an ordinary anvil, forge or cooking fire won't do (a Tanning Rack, a Loom...) -> its name, and the camp
+-- object that it is, if it's one of those
+local benchOf
+function P.Bench(r)
+  local camp = type(_G.SunstoneCamp) == "table" and _G.SunstoneCamp or nil
+  if not (camp and r and r.s) or r.sm then return nil end
+  if not benchOf then
+    benchOf = {}
+    for name, l in pairs(type(camp.stations) == "table" and camp.stations or {}) do for _, s in ipairs(l) do benchOf[s] = name end end
+  end
+  local name = benchOf[r.s]
+  if not name then return nil end
+  for _, o in ipairs(type(camp.objects) == "table" and camp.objects or {}) do if o[4] == name then return name, o end end
+  return name
+end
+function P.BenchText(name) return (name:find("^[AEIOU]") and "an " or "a ") .. name end
+-- how to get to use a camp object without its blueprint
+function P.BenchBuy(o)
+  local price = NS.Auction and NS.Auction.Price and NS.Auction.Price(o[3])
+  return string.format("You don't need the blueprint: ready-made ones can be traded%s, and anyone with %s %d can put one down by a campfire.",
+                       price and " (" .. NS.Money(price) .. " at the last Auction House scan)" or ", so look on the Auction House", o[1], o[5])
+end
+local function BenchRow(r)
+  local name, o = P.Bench(r)
+  if not name then return nil end
+  if not o then return { t = "Made at " .. P.BenchText(name), d = "An ordinary one won't do for this recipe.", still = true, ring = "warn", key = "bench" } end
+  local d
+  if E.Have(o[3]) > 0 then d = "You have one in your bags: put it down by a campfire and craft next to it."
+  else d = P.BenchBuy(o) end
+  return { t = "Made at " .. P.BenchText(name) .. " by a campfire", d = d .. " One that another player has put down works too. They don't stand for long, so have all the materials with you first.",
+           i = o[3], ring = "warn", key = "bench", page = NS.QuestFind and NS.QuestFind.ObjectPage and function() return NS.QuestFind.ObjectPage(o) end or nil }
+end
+
+local FORGE = { forge = "You need to stand at a forge.", black = "It needs the Black Forge. In Classic that's inside Blackrock Depths.", other = "It needs its own kind of forge, not an ordinary one." }
 function P.RecipePage(r)
   local skill = E.Skill(r.prof)
   local rows = {}
@@ -145,12 +179,20 @@ function P.RecipePage(r)
   local d = {}
   if skill then d[1] = string.format("You have %s %d.", r.prof, skill) end
   if color then d[#d + 1] = "It's " .. color .. " for you: " .. CHANCE[color] .. "." end
-  d[#d + 1] = string.format("Yellow at %s, green at %s, gray at %s.", r.y or "?", r.g or "?", r.x or "?")
+  if r.sm then
+    if color then table.remove(d) end -- (what smelting gives is another matter than a craft's colors)
+    d[#d + 1] = FORGE[r.sm]
+  else
+    d[#d + 1] = string.format("Yellow at %s, green at %s, gray at %s.", r.y or "?", r.g or "?", r.x or "?")
+  end
   rows[1] = { t = string.format("%s %s%s", r.prof, r.k or "?", (r.c or 1) > 1 and string.format(", makes %d", r.c) or ""), d = table.concat(d, " ") }
   if r.cd then rows[#rows + 1] = { t = "It has a long cooldown", d = "You can only make it every so often." } end
-  if NS.Crafts then NS.Crafts.RecipeRows(rows, r) end
+  local spec, sid = E.Spec(r)
+  if spec then rows[#rows + 1] = P.SpecRow(sid, "Needs " .. spec.n) end
+  rows[#rows + 1] = BenchRow(r)
+  if NS.Crafts and not r.sm then NS.Crafts.RecipeRows(rows, r) end -- (the crafting list only knows the crafting professions)
   rows[#rows + 1] = { h = P.Known(r) and "You know this recipe" or "Where to learn it" }
-  local src = E.RecipeSources(r)
+  local src = r.how and not P.Known(r) and { { label = r.how, still = true } } or E.RecipeSources(r)
   for k = 1, math.min(#src, P.Known(r) and 1 or 8) do
     local s = src[k]
     rows[#rows + 1] = E.At({ t = s.label, d = s.d, i = k == 1 and r.ri or nil, still = s.still }, s.place)
@@ -179,7 +221,108 @@ function P.RecipePage(r)
 end
 
 local function RecipeRow(r, d)
+  local bench = P.Bench(r)
+  if bench then d = (d and d ~= "" and (d .. "  ·  ") or "") .. "made at " .. P.BenchText(bench) end
   return { t = r.n, d = d, i = r.i, tex = not r.i and (I .. "Trade_Engraving") or nil, q = r.q, page = function() return P.RecipePage(r) end }
+end
+
+---------------------------------------------------------------------------
+-- Specializations: Dragonscale, Elemental or Tribal; Armorsmith or Weaponsmith; Gnomish or Goblin
+---------------------------------------------------------------------------
+-- where you stand with one, in words, and "good" when you have it
+local function SpecState(id)
+  local s = E.Data().specs[id]
+  if E.HasSpec(id) then return "You have it.", "good" end
+  local other = E.SpecTaken(id)
+  if other then return string.format("You chose %s, and its quest says that shuts out the others.", other.n) end
+  if s.of and not E.HasSpec(s.of) then return string.format("You'd have to be a %s first.", E.Data().specs[s.of].n) end
+  return "You don't have it."
+end
+function P.SpecRow(id, t, more)
+  local s = E.Data().specs[id]
+  local d, ring = SpecState(id)
+  return { t = t or s.n, d = d .. (more and ("\n" .. more) or " Click for how you get it and everything it opens."), ring = ring, still = nil,
+           tex = I .. "INV_Scroll_03", key = "spec" .. id, page = function() return P.SpecPage(id) end }
+end
+local function SpecRecipes(id)
+  local D, out = E.Data(), {}
+  for _, r in ipairs(D.recipes[D.specs[id].p] or {}) do
+    if D.specOf[r.s] == id and (not r.sd or r.sd == E.Side()) then r.prof = D.specs[id].p out[#out + 1] = r end
+  end
+  table.sort(out, function(a, b) if (a.k or 0) ~= (b.k or 0) then return (a.k or 0) < (b.k or 0) end return (a.n or "") < (b.n or "") end)
+  return out
+end
+-- the quest that opens it on your side: who, where, from which level, and what they ask for
+local function SpecQuests(id)
+  local out, seen = {}, {}
+  local function Mine(q, field) -- does someone on your side give it or take it
+    local l = E.Q("Quest", q, field)
+    for _, n in pairs(type(l) == "table" and type(l[1]) == "table" and l[1] or {}) do if E.Friendly(n) then return true end end
+  end
+  for _, q in ipairs(E.Data().specs[id].q or {}) do
+    if Mine(q, "startedBy") and Mine(q, "finishedBy") then
+      local p, who = E.QuestStart(q)
+      if who and not seen[who] then
+        seen[who] = true
+        local bits, count = {}, {}
+        local own = NS.QuestDB.own.Quest.Get(q, "objectives")
+        for _, o in pairs(type(own) == "table" and own[3] or {}) do if o[1] then count[o[1]] = tonumber(o[3]) end end
+        local need = E.Q("Quest", q, "objectives")
+        for _, o in pairs(type(need) == "table" and type(need[3]) == "table" and need[3] or {}) do
+          local item = type(o) == "table" and o[1]
+          if item then bits[#bits + 1] = string.format("%s%s (you have %d)", count[item] and (count[item] .. "x ") or "", E.ItemName(item), E.Have(item)) end
+        end
+        local lv = E.QuestReq(q)
+        out[#out + 1] = E.At({ t = E.QuestName(q), tex = I .. "INV_Misc_Note_01", key = "specq" .. q,
+                               d = string.format("From %s%s%s.%s", who, p and (", " .. E.PlaceText(p)) or "", lv and lv > 1 and (". Level " .. lv) or "",
+                                                 #bits > 0 and ("\nThey want " .. table.concat(bits, ", ") .. ".") or ""),
+                               page = NS.QuestFind and function() return NS.QuestFind.Page(q) end or nil }, p)
+      end
+    end
+  end
+  return out
+end
+function P.SpecPage(id)
+  local D = E.Data()
+  local s = D.specs[id]
+  local skill = E.Skill(s.p)
+  local rows = {}
+  local d, ring = SpecState(id)
+  local from = s.p == "Leatherworking" and 225 or 200
+  rows[1] = { t = d, still = true, ring = ring, d = skill and string.format("Your %s is %d.", s.p, skill) or nil }
+  if not E.HasSpec(id) then
+    rows[#rows + 1] = { h = "How you get it" }
+    if s.of then
+      local t = E.SpecTrainer(id)
+      rows[#rows + 1] = E.At({ t = t and t.name or s.n, d = "In Classic " .. (t and t.name or "its own trainer") .. " teaches it to a " .. D.specs[s.of].n
+                               .. (t and t.p and (": " .. E.PlaceText(t.p)) or "") .. ". Nobody has told Sunstone yet whether Forever asks for more." }, t and t.p)
+    else
+      local q = SpecQuests(id)
+      for _, r in ipairs(q) do rows[#rows + 1] = r end
+      rows[#rows + 1] = { t = string.format("From %s skill %d", s.p, from), still = true,
+                          d = "One choice for good: its quest says finishing it shuts out the others. The numbers are Classic's; talk to them before you gather or craft anything for it." }
+    end
+  end
+  local list = SpecRecipes(id)
+  rows[#rows + 1] = { h = string.format("What it opens (%d recipes)", #list) }
+  for _, r in ipairs(list) do
+    local c = P.Color(r, skill)
+    rows[#rows + 1] = RecipeRow(r, string.format("Skill %s%s%s\n%s", r.k or "?", c and (", " .. c .. " for you") or "", P.Known(r) and ", you know it" or "", P.HowText(r, true)))
+    rows[#rows].ring = P.Known(r) and "good" or nil
+    rows[#rows].dim = skill and skill < (r.k or 0) or nil
+  end
+  rows[#rows + 1] = { t = "You don't need it to wear these", still = true, d = "Only to make them. Whatever doesn't bind to its maker can be bought or made for you by someone who has it." }
+  for k, o in pairs(D.specs) do if o.of == id then rows[#rows + 1] = P.SpecRow(k) end end
+  return { title = s.n, rows = rows, sub = s.p .. ", a specialization" }
+end
+-- every specialization of a profession, or nothing when it has none
+function P.SpecRows(prof, rows)
+  local ids = {}
+  for id, s in pairs(E.Data().specs) do if s.p == prof and not s.of then ids[#ids + 1] = id end end
+  if #ids == 0 then return end
+  table.sort(ids, function(a, b) return E.Data().specs[a].n < E.Data().specs[b].n end)
+  rows[#rows + 1] = { h = "Specializations (you can only have one)" }
+  for _, id in ipairs(ids) do rows[#rows + 1] = P.SpecRow(id, nil, string.format("%d recipes need it", #SpecRecipes(id))) end
 end
 
 ---------------------------------------------------------------------------
@@ -227,6 +370,7 @@ local function Overview(prof, info, rows)
     rows[#rows + 1] = { t = "You've learned every rank" }
   end
   if P.ForeverRows then P.ForeverRows(prof, rows, true) end
+  if rank then P.SpecRows(prof, rows) end
   local alts = E.AltsWith(prof)
   if #alts > 0 then
     rows[#rows + 1] = { h = "Your other characters" }
@@ -235,7 +379,7 @@ local function Overview(prof, info, rows)
   if rank and info[3] ~= "gather" and E.Data().recipes[prof] then
     local learn = {}
     for _, r in ipairs(E.Data().recipes[prof]) do
-      if not r.st and (not r.sd or r.sd == E.Side()) and (r.k or 999) <= rank and not P.Known(r) and not r.ri and P.Color(r, rank) ~= "gray" then learn[#learn + 1] = r end
+      if not r.st and (not r.sd or r.sd == E.Side()) and (r.k or 999) <= rank and not P.Known(r) and not r.ri and E.SpecOK(r) and P.Color(r, rank) ~= "gray" then learn[#learn + 1] = r end
     end
     table.sort(learn, function(a, b) return (a.k or 0) > (b.k or 0) end)
     if #learn > 0 then
@@ -346,7 +490,8 @@ local function SkillUp(prof, info, rows)
   local now, soon = {}, {}
   for _, r in ipairs(Recipes(prof)) do
     local c = P.Color(r, rank)
-    if c and c ~= "gray" and not r.cd then
+    if not E.SpecOK(r) and not P.Known(r) then -- (a specialization you don't have)
+    elseif c and c ~= "gray" and not r.cd then
       local known = P.Known(r) or r.st
       now[#now + 1] = { r = r, c = c, known = known and true or false, cost = P.Cost(r), make = CanMake(r) }
     elseif not c and r.k and r.k <= rank + 15 then
@@ -401,7 +546,7 @@ local function GearFor(prof, _, rows)
   for k = 1, math.min(#list, 24) do
     local r, e = list[k].r, list[k].e
     rows[#rows + 1] = RecipeRow(r, string.format("%s  +%.1f%s\n%s %s%s", e.slot, e.gain, (e.reqLevel or 0) > UnitLevel("player") and (", wearable at " .. e.reqLevel) or "",
-                                                 prof, r.k or "?", rank and (rank >= (r.k or 0) and " (you can make it)" or string.format(" (you have %d)", rank)) or ""))
+                                                 prof, r.k or "?", rank and (not E.SpecOK(r) and (", needs " .. E.Spec(r).n) or rank >= (r.k or 0) and " (you can make it)" or string.format(" (you have %d)", rank)) or ""))
   end
   if #list == 0 then rows[#rows + 1] = { t = NS.Gear and NS.Gear.Status() or "Nothing it makes beats what you wear right now" } end
 end
@@ -455,7 +600,9 @@ local function NewOnes(prof)
 end
 P.NewOnes = NewOnes
 -- "Pattern: sold by Xizzer, Ironforge 43.6, 29.0" / "Pattern drops from ..." / "A trainer teaches it"
-local function HowText(r)
+local function HowText(r, plain)
+  local spec = not plain and E.Spec(r)
+  if spec then return "Needs " .. spec.n .. ".\n" .. P.HowText(r, true) end
   local ok, src = pcall(E.RecipeSources, r)
   local s = ok and src and src[1]
   local from = P.From(r)

@@ -239,6 +239,34 @@ function Gv.ShowFlight()
 end
 function Gv.RouteChanged() if taxi then Gv.ShowFlight() end end
 
+-- Pointing at a flight point: how long the flight is (the user, 31 December 2026)
+function Gv.TimesOn() return not (NS.db and NS.db.flightTimes == false) end
+function Gv.AirText(secs) -- 51 s, 3 min 41 s
+  secs = floor(secs + 0.5)
+  if secs < 60 then return secs .. " s" end
+  return string.format("%d min %02d s", floor(secs / 60), secs % 60)
+end
+local function Told() -- another addon has put its own there already
+  for k = 2, tonumber(GameTooltip.NumLines and GameTooltip:NumLines()) or 0 do
+    local t = _G["GameTooltipTextLeft" .. k]
+    t = t and t.GetText and t:GetText()
+    if type(t) == "string" and t:find("Flight time", 1, true) then return true end
+  end
+end
+function Gv.PointTip(b)
+  local i = Gv.TimesOn() and b and b.GetID and b:GetID()
+  local secs = i and NS.Travel.MapFlight(i)
+  if not secs or Told() then return end
+  GameTooltip:AddLine(C("dim", "Flight time: ") .. Gv.AirText(secs))
+  GameTooltip:Show()
+end
+local hooked
+local function HookPoints() -- (the flight map's own code may load with its first use)
+  if hooked or not hooksecurefunc or type(TaxiNodeOnButtonEnter) ~= "function" then return end
+  hooked = true
+  hooksecurefunc("TaxiNodeOnButtonEnter", function(b) NS.Safe("flight time", Gv.PointTip, b) end)
+end
+
 local function List(greeting)
   local offered, ids = NS.QuestRec and NS.QuestRec.Offered(greeting), {}
   for id in pairs(offered or {}) do ids[#ids + 1] = id end
@@ -255,8 +283,10 @@ function Gv:Init()
     end)
   end)
   NS.On("GOSSIP_CLOSED", function() Gv.Hide("gossip") end)
+  HookPoints()
   NS.On("TAXIMAP_OPENED", function()
     taxi = true
+    HookPoints()
     NS.Safe("flight note", Gv.ShowFlight)
     C_Timer.After(0.5, function() NS.Safe("flight note", Gv.ShowFlight) end) -- (the map's points are read by then: Travel.lua)
   end)
@@ -274,3 +304,6 @@ NS.Setting("Leveling guide", "Notes at quest givers",
 NS.Setting("Leveling guide", "Where to fly, at flight masters",
   "Beside the flight map: which point to fly to for your route's next stop, with a star over it, or that walking is better.",
   function() return Gv.FlyOn() end, function(v) NS.db.flightNote = v and true or false Gv.RouteChanged() end)
+NS.Setting("Leveling guide", "Flight times",
+  "Point at a flight point on the flight map: how long the flight takes, stops on the way included.",
+  function() return Gv.TimesOn() end, function(v) NS.db.flightTimes = v and true or false end)
